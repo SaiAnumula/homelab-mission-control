@@ -35,7 +35,7 @@ SLOW_RETRY_SECONDS = 15
 DOWN_AFTER_SECONDS = 10
 MAX_RESPONSE_BYTES = 1024 * 1024
 PUBLIC_DEVICE_FIELDS = ("id", "name", "label", "type", "accent")
-TELEMETRY_FIELDS = ("online", "os", "uptime", "specs", "usage", "drives", "containers", "services", "error", "docker_status", "collectedAt")
+TELEMETRY_FIELDS = ("online", "os", "uptime", "specs", "usage", "drives", "containers", "services", "btrfs", "error", "docker_status", "collectedAt")
 
 
 class ConfigurationError(ValueError):
@@ -121,6 +121,23 @@ def validate_stats(stats):
             for key in fields:
                 if key in item and item[key] is not None and not isinstance(item[key], str):
                     raise ValueError(f"Invalid telemetry: {collection}.{key} must be a string or null")
+    btrfs = stats.get("btrfs")
+    if btrfs is not None:
+        if not isinstance(btrfs, list) or any(not isinstance(item, dict) for item in btrfs):
+            raise ValueError("Invalid telemetry: btrfs must be an array of objects")
+        for item in btrfs:
+            if not isinstance(item.get("mount"), str) or not isinstance(item.get("status"), str):
+                raise ValueError("Invalid telemetry: btrfs entries need string mount and status")
+            errors = item.get("errors")
+            if errors is not None and (not isinstance(errors, dict) or any(
+                isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                for value in errors.values()
+            )):
+                raise ValueError("Invalid telemetry: btrfs.errors must be an object of finite numbers")
+            total = item.get("total_errors")
+            if total is not None and (isinstance(total, bool) or not isinstance(total, (int, float))
+                                      or not math.isfinite(total)):
+                raise ValueError("Invalid telemetry: btrfs.total_errors must be a finite number or null")
     return {key: stats[key] for key in TELEMETRY_FIELDS if key in stats}
 
 
@@ -142,6 +159,22 @@ def drive_usage_status(drive):
     return None
 
 
+def btrfs_mount_errors(entry):
+    """Whether a Btrfs mount reports non-zero device error counters.
+
+    Unknown counters (an ``unavailable`` collector) never degrade, mirroring
+    how unknown SMART health stays visible without failing the device.
+    """
+    errors = entry.get("errors")
+    if isinstance(errors, dict) and any(
+        isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+        for value in errors.values()
+    ):
+        return True
+    total = entry.get("total_errors")
+    return isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0
+
+
 def telemetry_status(stats):
     if not stats.get("online"):
         return "down"
@@ -151,7 +184,8 @@ def telemetry_status(stats):
         container.get("state") != "running" or container.get("health") in ("unhealthy", "starting")
         for container in stats.get("containers", [])
     ) or any(drive.get("health") in ("warning", "failing") for drive in stats.get("drives", [])
-    ) or any(drive_usage_status(drive) in ("warning", "critical") for drive in stats.get("drives", []))
+    ) or any(drive_usage_status(drive) in ("warning", "critical") for drive in stats.get("drives", [])
+    ) or any(btrfs_mount_errors(entry) for entry in stats.get("btrfs") or [])
     return "degraded" if degraded else "up"
 
 

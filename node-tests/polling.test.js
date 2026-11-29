@@ -33,7 +33,7 @@ test('HTTP and malformed data fail visibly', async () => {
     const h = harness(async () => response); await h.poller.refresh(); assert.equal(h.events[1][0], 'error'); h.poller.stop()
   }
   assert.throws(() => validateTelemetry({ devices: [null] }))
-  for (const malformed of [{ services: [{ name: 'fixture' }] }, { drives: {} }, { containers: [null] }, { specs: { cpu: {} } }]) assert.throws(() => validateTelemetry({ devices: [{ id: 'fixture', name: 'Fixture', online: true, ...malformed }] }))
+  for (const malformed of [{ services: [{ name: 'fixture' }] }, { drives: {} }, { containers: [null] }, { specs: { cpu: {} } }, { btrfs: 'fixture' }, { btrfs: [{ mount: 1 }] }, { btrfs: [{ mount: '/', status: 'ok', errors: { corruption_errs: '5' } }] }]) assert.throws(() => validateTelemetry({ devices: [{ id: 'fixture', name: 'Fixture', online: true, ...malformed }] }))
 })
 test('status distinguishes down, degraded, stale and fresh up', () => {
   const fixture = { online: true, checkedAt: new Date(100000).toISOString() }
@@ -61,6 +61,15 @@ test('disk pressure thresholds degrade the card regardless of agent version', ()
   assert.equal(driveUsageStatus({ usage_status: 'critical' }), 'critical')
   assert.equal(driveUsageStatus({ usage: 76 }), null)
   assert.equal(driveUsageStatus({}), null)
+})
+
+test('btrfs device errors degrade the card, unknown does not', () => {
+  const fixture = { online: true, checkedAt: new Date(100000).toISOString() }
+  assert.equal(deviceStatus({ ...fixture, btrfs: [{ mount: '/', status: 'errors', errors: { corruption_errs: 5 }, total_errors: 5 }] }, false, 100001), 'degraded')
+  assert.equal(deviceStatus({ ...fixture, btrfs: [{ mount: '/', status: 'unavailable', errors: null, total_errors: null }] }, false, 100001), 'up')
+  assert.equal(deviceStatus({ ...fixture, btrfs: [] }, false, 100001), 'up')
+  assert.equal(deviceStatus({ ...fixture }, false, 100001), 'up')
+  assert.doesNotThrow(() => validateTelemetry({ devices: [{ id: 'fixture', name: 'Fixture', online: true, checkedAt: fixture.checkedAt, btrfs: [{ mount: '/', status: 'errors', errors: { corruption_errs: 5 }, total_errors: 5 }] }] }))
 })
 
 test('a synchronous transport failure releases pending for manual retry', async () => {

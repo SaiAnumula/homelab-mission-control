@@ -64,6 +64,27 @@ function DriveDetails({ drives = [], fallback }) {
   </details>
 }
 
+function BtrfsDetails({ mounts }) {
+  // Only mounts worth attention render: climbing device errors, or a
+  // collector that cannot read a Btrfs filesystem it knows is there.
+  const notable = (mounts || []).filter(mount => mount.status !== 'ok')
+  if (!notable.length) return null
+  return <div className="containers">
+    <div className="section-title">
+      <span><HardDrive size={14}/> BTRFS</span>
+      <small>{notable.some(mount => mount.status === 'errors') ? 'DEVICE ERRORS' : 'STATS UNAVAILABLE'}</small>
+    </div>
+    {notable.map(mount => <div className="container-row" key={mount.mount}>
+      <span className={`pulse ${mount.status === 'errors' ? 'unhealthy' : 'nocheck'}`} />
+      <b><TooltipText>{mount.mount}</TooltipText></b>
+      <em>{mount.status === 'errors'
+        ? Object.entries(mount.errors || {}).filter(([, value]) => value > 0)
+          .map(([key, value]) => `${key.replace(/_errs$/, '').toUpperCase()} ${value}`).join(' · ') || 'ERRORS'
+        : 'device stats unavailable'}</em>
+    </div>)}
+  </div>
+}
+
 function DeviceCard({ device, index, stale }) {
   const status = deviceStatus(device, stale)
   const Icon = icons[device.type] || Server
@@ -92,6 +113,7 @@ function DeviceCard({ device, index, stale }) {
       </div>
     </div>
     <DriveDetails drives={device.drives} fallback={device.specs?.disk} />
+    <BtrfsDetails mounts={device.btrfs} />
     <div className="meters">
       <Meter label="CPU LOAD" value={usage.cpu} Icon={Cpu} />
       <Meter label="GPU LOAD" value={usage.gpu} Icon={Gauge} />

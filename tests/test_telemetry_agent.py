@@ -283,6 +283,99 @@ class ConcurrentHealthTests(unittest.TestCase):
         self.assertFalse(any(d["health"] == "failing" for d in drives))
 
 
+class BtrfsDeviceStatsTests(unittest.TestCase):
+    """The P5 signal: a filesystem whose corruption counters climb on an
+    otherwise healthy disk. The collector must fail open and never require
+    root, and a non-Btrfs host must carry no dead weight in the payload."""
+
+    STATS_OUTPUT = (
+        "[/dev/nvme0n1p2].write_io_errs:    0\n"
+        "[/dev/nvme0n1p2].read_io_errs:     2\n"
+        "[/dev/nvme0n1p2].flush_io_errs:    0\n"
+        "[/dev/nvme0n1p2].corruption_errs:  5\n"
+        "[/dev/nvme0n1p2].generation_errs:  0\n"
+        "[/dev/sda1].write_io_errs:        1\n"
+        "[/dev/sda1].read_io_errs:         0\n"
+        "[/dev/sda1].flush_io_errs:        0\n"
+        "[/dev/sda1].corruption_errs:      0\n"
+        "[/dev/sda1].generation_errs:      0\n"
+    )
+    SUMMED = {"write_io_errs": 1, "read_io_errs": 2, "flush_io_errs": 0,
+              "corruption_errs": 5, "generation_errs": 0}
+
+    def test_parser_sums_known_counters_across_devices(self):
+        self.assertEqual(telemetry_agent.parse_btrfs_device_stats(self.STATS_OUTPUT), self.SUMMED)
+
+    def test_parser_reports_unknown_output_as_unavailable(self):
+        for stdout in ("", "not btrfs output\n", "[/dev/sda1].mystery_errs: 7\n",
+                       "[/dev/sda1].corruption_errs: many\n"):
+            with self.subTest(stdout=stdout):
+                self.assertIsNone(telemetry_agent.parse_btrfs_device_stats(stdout))
+
+    @patch.object(telemetry_agent, "read")
+    def test_mounts_dedupe_subvolumes_and_prefer_root(self, read):
+        read.return_value = (
+            "/dev/nvme0n1p2 / btrfs rw,subvol=root 0 0\n"
+            "/dev/nvme0n1p2 /home btrfs rw,subvol=@home 0 0\n"
+            "/dev/sdb1 /mnt/my\\040pool btrfs rw 0 0\n"
+            "/dev/sda2 / ext4 rw 0 0\n"
+        )
+        self.assertEqual(telemetry_agent.btrfs_mounts(), ["/", "/mnt/my pool"])
+
+    @patch.object(telemetry_agent, "read", return_value="")
+    def test_host_without_btrfs_reports_none(self, _read):
+        self.assertIsNone(telemetry_agent.btrfs_device_stats())
+
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/btrfs")
+    @patch.object(telemetry_agent, "read", return_value="/dev/nvme0n1p2 / btrfs rw 0 0\n")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_nonzero_counters_surface_as_errors(self, run, _read, _which):
+        run.return_value = Completed(self.STATS_OUTPUT, 0)
+
+        results = telemetry_agent.btrfs_device_stats()
+
+        self.assertEqual(results, [
+            {"mount": "/", "status": "errors", "errors": self.SUMMED, "total_errors": 8},
+        ])
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/btrfs", "device", "stats", "/"])
+
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/btrfs")
+    @patch.object(telemetry_agent, "read", return_value="/dev/sda1 /mnt/pool btrfs rw 0 0\n")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_zero_counters_report_ok(self, run, _read, _which):
+        run.return_value = Completed("[/dev/sda1].corruption_errs:  0\n[/dev/sda1].read_io_errs:  0\n", 0)
+
+        self.assertEqual(telemetry_agent.btrfs_device_stats(), [
+            {"mount": "/mnt/pool", "status": "ok", "errors": {
+                "corruption_errs": 0, "read_io_errs": 0, "write_io_errs": 0,
+                "flush_io_errs": 0, "generation_errs": 0}, "total_errors": 0},
+        ])
+
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/btrfs")
+    @patch.object(telemetry_agent, "read", return_value="/dev/sda1 /mnt/pool btrfs rw 0 0\n")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_failures_report_unavailable_not_ok(self, run, _read, _which):
+        for failure in (Completed("ERROR: cannot access mount", 1), Completed("", 0)):
+            with self.subTest(failure="returncode"):
+                run.return_value = failure
+                self.assertEqual(telemetry_agent.btrfs_device_stats(), [
+                    {"mount": "/mnt/pool", "status": "unavailable", "errors": None, "total_errors": None},
+                ])
+        for failure in (subprocess.TimeoutExpired(["btrfs"], 3), OSError("private transport failure")):
+            with self.subTest(failure=type(failure).__name__):
+                run.side_effect = failure
+                self.assertEqual(telemetry_agent.btrfs_device_stats(), [
+                    {"mount": "/mnt/pool", "status": "unavailable", "errors": None, "total_errors": None},
+                ])
+
+    @patch.object(telemetry_agent.shutil, "which", return_value=None)
+    @patch.object(telemetry_agent, "read", return_value="/dev/sda1 / btrfs rw 0 0\n")
+    def test_missing_btrfs_binary_is_visibly_unavailable(self, _read, _which):
+        self.assertEqual(telemetry_agent.btrfs_device_stats(), [
+            {"mount": "/", "status": "unavailable", "errors": None, "total_errors": None},
+        ])
+
+
 class ProcParsingTests(unittest.TestCase):
     @patch.object(telemetry_agent, "read", return_value="")
     def test_cpu_sample_empty_stat_returns_zero(self, _read):

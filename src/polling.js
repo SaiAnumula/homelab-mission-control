@@ -24,7 +24,7 @@ export function deviceStatus(device, stale = false, now = Date.now()) {
   if (device.status === 'down') return 'down'
   if (!Number.isFinite(checked) || !Number.isFinite(collected) || now - Math.min(checked, collected) > FRESHNESS_MS) return 'stale'
   if (!device.online) return 'down'
-  if (device.status === 'degraded' || device.drives?.some(item => ['warning', 'failing'].includes(item.health) || ['warning', 'critical'].includes(driveUsageStatus(item))) || device.containers?.some(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)) || device.services?.some(item => item.state !== 'active')) return 'degraded'
+  if (device.status === 'degraded' || device.drives?.some(item => ['warning', 'failing'].includes(item.health) || ['warning', 'critical'].includes(driveUsageStatus(item))) || device.btrfs?.some(item => item.status === 'errors' || Object.values(item.errors ?? {}).some(value => value > 0)) || device.containers?.some(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)) || device.services?.some(item => item.state !== 'active')) return 'degraded'
   return 'up'
 }
 export function validateTelemetry(data) {
@@ -34,6 +34,12 @@ export function validateTelemetry(data) {
     for (const key of ['drives', 'containers', 'services']) {
       if (device[key] == null) continue
       if (!Array.isArray(device[key]) || device[key].some(item => !item || typeof item !== 'object' || Array.isArray(item) || Object.values(item).some(value => value !== null && !['string', 'number', 'boolean'].includes(typeof value)) || (key !== 'drives' && (typeof item.state !== 'string' || typeof item.name !== 'string')))) throw new Error('Invalid telemetry response')
+    }
+    // Btrfs entries carry a nested counters object, so they get their own shape check.
+    if (device.btrfs != null) {
+      if (!Array.isArray(device.btrfs) || device.btrfs.some(item => !item || typeof item !== 'object' || Array.isArray(item)
+        || typeof item.mount !== 'string' || typeof item.status !== 'string'
+        || (item.errors != null && (typeof item.errors !== 'object' || Array.isArray(item.errors) || Object.values(item.errors).some(value => value !== null && typeof value !== 'number'))))) throw new Error('Invalid telemetry response')
     }
   }
   return data

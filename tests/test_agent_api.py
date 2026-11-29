@@ -34,7 +34,26 @@ class StatsCompositionTests(unittest.TestCase):
         self.assertEqual(data["specs"]["disk"], "Unavailable")
         self.assertIsNone(data["usage"]["disk"])
         self.assertEqual(data["usage"]["gpu_vram"], 25)
+        self.assertIsNone(data["btrfs"])
         self.assertIn("collectedAt", data)
+
+    def test_stats_carries_the_btrfs_collector_result(self):
+        fixtures = {
+            "memory": (16 * 2**30, 30), "storage_details": [],
+            "cpu_details": ("Fixture CPU", "4C / 8T"), "gpu_details": ("Fixture GPU", 20),
+            "gpu_vram": (2 * 2**30, 8 * 2**30), "io_rates": ("1 MB/s", "2 MB/s", "3 MB/s", "4 MB/s"),
+            "cpu_usage": 10, "system_temperature": None, "docker_containers": [], "monitored_services": [],
+            "btrfs_device_stats": [{"mount": "/", "status": "errors",
+                                    "errors": {"corruption_errs": 5}, "total_errors": 5}],
+        }
+        def fixture_read(path):
+            return 'PRETTY_NAME="Fixture OS"' if path == "/etc/os-release" else "1234 0"
+        with ExitStack() as stack:
+            for name, value in fixtures.items():
+                stack.enter_context(patch.object(agent, name, return_value=value))
+            stack.enter_context(patch.object(agent, "read", side_effect=lambda path, *_args: fixture_read(path)))
+            data = agent.stats()
+        self.assertEqual(data["btrfs"], fixtures["btrfs_device_stats"])
 
     def test_stats_surfaces_a_failing_docker_collector(self):
         fixtures = {

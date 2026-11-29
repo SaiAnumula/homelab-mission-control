@@ -50,6 +50,34 @@ test('a failing docker collector degrades instead of reading as zero containers'
   for (const invalid of [{ ...base, docker_status: 5 }, { ...base, error: 5 }]) assert.throws(() => publicDevice(device, invalid))
 })
 
+test('btrfs device errors degrade the node dashboard exactly like the python one', () => {
+  const base = { online: true, usage: { cpu: 5 } }
+  const clean = { corruption_errs: 0, read_io_errs: 0, write_io_errs: 0, flush_io_errs: 0, generation_errs: 0 }
+  const corrupt = { ...clean, corruption_errs: 5 }
+  for (const btrfs of [
+    [{ mount: '/', status: 'errors', errors: corrupt, total_errors: 5 }],
+    // Counters are trusted even if the status field disagrees.
+    [{ mount: '/', status: 'ok', errors: corrupt, total_errors: 5 }],
+  ]) {
+    assert.equal(publicDevice(device, { ...base, btrfs }).status, 'degraded', JSON.stringify(btrfs))
+  }
+  for (const btrfs of [
+    [],
+    [{ mount: '/', status: 'ok', errors: clean, total_errors: 0 }],
+    [{ mount: '/', status: 'unavailable', errors: null, total_errors: null }],
+  ]) {
+    assert.equal(publicDevice(device, { ...base, btrfs }).status, 'up', JSON.stringify(btrfs))
+  }
+  // The field is additive: agents without the collector simply omit it.
+  assert.equal(publicDevice(device, { ...base }).btrfs, undefined)
+  assert.equal(publicDevice(device, { ...base, btrfs: null }).btrfs, undefined)
+  assert.deepEqual(publicDevice(device, { ...base, btrfs: [{ mount: '/', status: 'errors', errors: corrupt, total_errors: 5 }] }).btrfs,
+    [{ mount: '/', status: 'errors', errors: corrupt, total_errors: 5 }])
+  for (const invalid of [{}, [null], [{ mount: 1, status: 'errors' }], [{ mount: '/', status: 'errors', errors: { corruption_errs: '5' } }], [{ mount: '/', status: 'errors', total_errors: '5' }]]) {
+    assert.throws(() => publicDevice(device, { ...base, btrfs: invalid }), undefined, JSON.stringify(invalid))
+  }
+})
+
 test('disk pressure thresholds degrade the node dashboard like the python one', () => {
   const base = { online: true, usage: { cpu: 5 } }
   // Newer agents send usage_status; older ones only the rounded usage number,

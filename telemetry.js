@@ -48,9 +48,20 @@ export function publicDevice(device, stats, checkedAt) {
       return fields(item, names)
     })
   }
+  // Btrfs device stats mirror agent/telemetry_agent.py: the field is additive
+  // and optional, so agents without the collector simply omit it.
+  if (stats.btrfs != null) {
+    if (!Array.isArray(stats.btrfs) || stats.btrfs.some(item => !object(item))) throw new Error('Invalid telemetry payload')
+    result.btrfs = stats.btrfs.map(item => {
+      if (typeof item.mount !== 'string' || typeof item.status !== 'string') throw new Error('Invalid telemetry item')
+      if (item.errors != null && (!object(item.errors) || Object.values(item.errors).some(value => typeof value !== 'number' || !Number.isFinite(value)))) throw new Error('Invalid telemetry item')
+      if (item.total_errors != null && (typeof item.total_errors !== 'number' || !Number.isFinite(item.total_errors))) throw new Error('Invalid telemetry item')
+      return { mount: item.mount, status: item.status, errors: item.errors ?? null, total_errors: item.total_errors ?? null }
+    })
+  }
   // Trusted configuration wins; endpoint and credentials never reach the client.
   // A failing Docker collector must be visible, not read as zero containers.
-  const degraded = result.error != null || result.docker_status === 'error' || result.drives.some(item => ['warning', 'failing'].includes(item.health) || ['warning', 'critical'].includes(driveUsageStatus(item))) || result.containers.some(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)) || result.services.some(item => item.state !== 'active')
+  const degraded = result.error != null || result.docker_status === 'error' || result.drives.some(item => ['warning', 'failing'].includes(item.health) || ['warning', 'critical'].includes(driveUsageStatus(item))) || result.containers.some(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)) || result.services.some(item => item.state !== 'active') || (result.btrfs ?? []).some(item => item.status === 'errors' || Object.values(item.errors ?? {}).some(value => value > 0))
   return { ...result, ...fields(device, ['id', 'name', 'label', 'type', 'accent']), online: stats.online, status: !result.online ? 'down' : degraded ? 'degraded' : 'up', checkedAt }
 }
 export function createCachedCollector(collect, { ttl = 10000, now = Date.now } = {}) {

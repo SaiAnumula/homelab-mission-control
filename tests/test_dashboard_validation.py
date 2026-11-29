@@ -107,6 +107,27 @@ class TelemetryValidationTests(unittest.TestCase):
             with self.subTest(extra=extra):
                 self.assertEqual(self.fetch({"online": True, **extra})["status"], "up")
 
+    def test_btrfs_errors_degrade_but_unknown_stays_up(self):
+        clean = {"corruption_errs": 0, "read_io_errs": 0, "write_io_errs": 0,
+                 "flush_io_errs": 0, "generation_errs": 0}
+        corrupt = {**clean, "corruption_errs": 5}
+        for extra in ({"btrfs": [{"mount": "/", "status": "errors", "errors": corrupt, "total_errors": 5}]},
+                      # Counters are trusted even if the status field disagrees.
+                      {"btrfs": [{"mount": "/", "status": "ok", "errors": corrupt, "total_errors": 5}]}):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.fetch({"online": True, **extra})["status"], "degraded")
+        for extra in ({"btrfs": []}, {"btrfs": None},
+                      {"btrfs": [{"mount": "/", "status": "ok", "errors": clean, "total_errors": 0}]},
+                      {"btrfs": [{"mount": "/", "status": "unavailable", "errors": None, "total_errors": None}]}):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.fetch({"online": True, **extra})["status"], "up")
+        for extra in ({"btrfs": {}}, {"btrfs": [None]},
+                      {"btrfs": [{"mount": "/", "status": "errors", "errors": {"corruption_errs": "5"}, "total_errors": 5}]},
+                      {"btrfs": [{"mount": 1, "status": "errors"}]},
+                      {"btrfs": [{"mount": "/", "status": "errors", "total_errors": True}]}):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.fetch({"online": True, **extra})["status"], "down")
+
     def test_docker_collector_failure_degrades_an_otherwise_healthy_device(self):
         for extra in ({"docker_status": "error"},
                       {"docker_status": "error", "error": "Docker status check failed"},

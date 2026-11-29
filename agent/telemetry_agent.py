@@ -425,6 +425,89 @@ def docker_containers():
     return containers
 
 
+BTRFS_ERROR_KEYS = ("corruption_errs", "read_io_errs", "write_io_errs", "flush_io_errs", "generation_errs")
+
+
+def _unescape_mount(path):
+    """Decode the octal escapes /proc/mounts uses for special characters."""
+    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), path)
+
+
+def btrfs_mounts():
+    """Return one mount point per Btrfs device, root filesystem first.
+
+    Subvolume mounts of one device report identical device stats, so only the
+    first mount point of each device is kept and probed.
+    """
+    mounts = {}
+    for line in read("/proc/mounts").splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[2] == "btrfs" and parts[0] not in mounts:
+            mounts[parts[0]] = _unescape_mount(parts[1])
+    return sorted(mounts.values(), key=lambda mount: (mount != "/", mount))
+
+
+def parse_btrfs_device_stats(stdout):
+    """Sum the known device-stat counters across every device of one mount.
+
+    Returns ``None`` when the output holds none of the expected counters, so
+    malformed or empty output reads as unavailable instead of a clean zero.
+    """
+    totals = dict.fromkeys(BTRFS_ERROR_KEYS, 0)
+    seen = False
+    for line in stdout.splitlines():
+        match = re.match(r"\[[^]]+\]\.(\w+):\s*(\d+)$", line.strip())
+        if match and match.group(1) in totals:
+            totals[match.group(1)] += int(match.group(2))
+            seen = True
+    return totals if seen else None
+
+
+def btrfs_device_stats():
+    """Return per-mount Btrfs error counters, or None without Btrfs mounts.
+
+    ``btrfs device stats`` reads cached kernel counters through an ioctl, so
+    the collector never requires root, and it never raises: a missing binary,
+    an unreadable mount, a timeout or malformed output reports ``unavailable``
+    for that mount instead of failing the stats round. Probes run concurrently
+    so one hung mount cannot stretch the round, and a host without Btrfs
+    reports ``None`` so non-Btrfs machines carry no dead weight in the
+    payload. SMART reports a dying disk; these counters report a filesystem
+    whose errors are climbing on an otherwise healthy disk.
+    """
+    mounts = btrfs_mounts()
+    if not mounts:
+        return None
+    binary = shutil.which("btrfs")
+
+    def probe(mount):
+        if not binary:
+            return None
+        try:
+            result = subprocess.run(
+                [binary, "device", "stats", mount],
+                capture_output=True, text=True, timeout=3,
+            )
+            if result.returncode:
+                return None
+            return parse_btrfs_device_stats(result.stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    with ThreadPoolExecutor(max_workers=min(len(mounts), MAX_HEALTH_WORKERS)) as pool:
+        probes = list(pool.map(probe, mounts))
+    results = []
+    for mount, errors in zip(mounts, probes):
+        total = None if errors is None else sum(errors.values())
+        results.append({
+            "mount": mount,
+            "status": "unavailable" if total is None else ("errors" if total else "ok"),
+            "errors": errors,
+            "total_errors": total,
+        })
+    return results
+
+
 def system_temperature():
     """Return CPU/package temperature in degrees Celsius, or None."""
     candidates = []
@@ -610,6 +693,7 @@ def stats():
         "containers": containers,
         "docker_status": docker_status,
         "services": monitored_services(),
+        "btrfs": btrfs_device_stats(),
     }
     if docker_error:
         payload["error"] = docker_error
