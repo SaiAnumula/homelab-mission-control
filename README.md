@@ -11,8 +11,10 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - Hardware details for CPU, GPU, VRAM, memory, storage, operating system, and uptime
 - Network receive and transmit rates, and disk read and write throughput
 - A drive list per device with mount point, usage, and SMART health when `smartctl` is available
+- Disk pressure thresholds: a mount at 80% used warns, 90% is critical, and both mark the device DEGRADED
+- Btrfs device error counters (`corruption_errs` and friends) collected without root when the `btrfs` binary is available
 - AMD GPU usage and VRAM from Linux sysfs, and NVIDIA GPU usage and VRAM from `nvidia-smi`
-- Docker container state, uptime, and health status
+- Docker container state, uptime, and health status, with `NO CHECK` marking containers whose image defines no healthcheck
 - systemd service monitoring for the units you list, such as game servers
 - UP, DOWN, DEGRADED, and STALE status per device, with last-checked times
 - Old readings stay on screen during an outage, labeled as outdated
@@ -115,7 +117,7 @@ While a device is failing, each check first calls its `/api/health` endpoint wit
 
 Checks for one device never overlap. Each server runs at most eight checks at once, so a large installation can delay checks. Node's `local` and `demo` devices have no health endpoint, so the server retries their telemetry directly.
 
-A reachable device shows DEGRADED instead of UP when a monitored service is inactive, a container is unhealthy or starting, or a drive reports warning or failing.
+A reachable device shows DEGRADED instead of UP when a monitored service is inactive, a container is unhealthy or starting, a drive reports warning or failing, a mount crosses its disk pressure threshold, or a Btrfs mount reports non-zero device errors. A container without a healthcheck shows `NO CHECK` but does not degrade the device, and a Btrfs collector that cannot read its counters shows as unavailable rather than failing.
 
 ### Browser polling
 
@@ -245,6 +247,8 @@ sudo usermod -aG docker "$USER"
 
 Log out and back in, or restart the user manager, to apply the new group. Membership in the `docker` group is equivalent to root access, so grant it only to trusted users. On a machine without Docker, the container list is empty.
 
+A running container whose image defines no Docker `HEALTHCHECK` — Plex and Immich Redis, for example — shows `NO CHECK` with a muted marker, because Docker never verified it. Verified containers show `HEALTHY`, and only an `UNHEALTHY` or starting probe degrades the device; `NO CHECK` means unverified, not failing. A broken Docker collector degrades the card and shows a `DOCKER CHECK FAILED` row with its error instead of an empty container list.
+
 ## Systemd service monitoring
 
 The agent checks the units listed in `MISSION_CONTROL_SERVICES` and skips any that aren't installed. The default is `palworld.service`. To monitor other units, list them in the agent unit, separated by commas:
@@ -273,6 +277,10 @@ Drive inventory, capacity, and usage work without SMART. If `smartctl` is instal
 The agent checks each drive's SMART health once every 10 minutes and reuses that result in between. A drive that starts failing can take up to 10 minutes to show it. To change the interval, set `MISSION_CONTROL_SMART_INTERVAL` in the agent unit, in seconds. The agent runs `smartctl` with `-n standby`, so it never spins up a sleeping drive. A sleeping drive keeps its last result, or shows `SMART N/A` if it was asleep since the agent started.
 
 The agent runs at most eight SMART probes at once, each with a 4-second timeout. With many or slow drives, a collection that probes every drive can still exceed the dashboard's timeout. Later requests use the cached result. A drive shows warning or failing only when the drive itself reports it. A result the agent can't read shows `SMART N/A`.
+
+Every mounted drive is also checked against disk pressure thresholds: 80% used is a warning and 90% is critical, marking the device DEGRADED and coloring the drive's usage in the card. The ceilings match the remediation playbook, not the cosmetic bar colors. To change them, set `MISSION_CONTROL_DISK_WARNING_PCT` and `MISSION_CONTROL_DISK_CRITICAL_PCT` in the agent unit. Older agents that only report a usage number get the same evaluation from the server, so mixed versions behave identically.
+
+On Btrfs hosts with the `btrfs` binary installed, the agent also reads `btrfs device stats` for each mounted filesystem once per collection. The probe needs no root and runs with a 3-second timeout; SMART reports a dying disk, while these counters report a filesystem whose errors are climbing on a healthy one. Non-zero counters mark the device DEGRADED and render a BTRFS section with the per-counter breakdown. A missing binary, an unreadable mount, or a host without Btrfs shows nothing or an explicit unavailable, never a clean zero the agent did not read.
 
 Install smartmontools with the host's package manager:
 
