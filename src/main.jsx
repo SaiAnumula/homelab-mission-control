@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Activity, Box, ChevronDown, Cpu, Database, Gamepad2, Gauge, HardDrive, Laptop, Layers, MemoryStick, Monitor, Moon, RefreshCw, Server, ShieldCheck, Sun, Thermometer, Wifi, WifiOff } from 'lucide-react'
 import './styles.css'
-import { createPoller, deviceStatus } from './polling.js'
+import { createPoller, deviceStatus, driveUsageStatus } from './polling.js'
 import { STORAGE_KEY, applyTheme, describe, nextMode, readPreference, savePreference } from './theme.js'
 
 const icons = { pc: Cpu, server: Server, laptop: Laptop }
@@ -13,12 +13,12 @@ function formatUptime(seconds = 0) {
   return days ? `${days}d ${hours}h` : `${hours}h ${Math.floor((seconds % 3600) / 60)}m`
 }
 
-function Meter({ label, value, Icon, unit = '%' }) {
+function Meter({ label, value, Icon, unit = '%', tone = /** @type {string | null} */ (null) }) {
   const safe = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0
-  const tone = safe > 85 ? 'danger' : safe > 70 ? 'warn' : ''
+  const level = tone !== null ? tone : safe > 85 ? 'danger' : safe > 70 ? 'warn' : ''
   return <div className="meter">
     <div className="meter-top"><span><Icon size={15} />{label}</span><strong>{Number.isFinite(value) ? `${value}${unit}` : 'N/A'}</strong></div>
-    <div className="track"><i className={tone} style={{ width: `${safe}%` }} /></div>
+    <div className="track"><i className={level} style={{ width: `${safe}%` }} /></div>
   </div>
 }
 
@@ -34,13 +34,17 @@ function healthLabel(health) {
 }
 
 function DriveRow({ drive, primary = false }) {
+  const pressure = driveUsageStatus(drive)
+  const usageTone = pressure === 'critical' ? 'danger' : pressure === 'warning' ? 'warn' : ''
   return <div className={`drive-row ${primary ? 'primary' : ''}`}>
     <div className="drive-name">
       <HardDrive size={14} />
       <span><b><TooltipText>{drive.model || drive.name || 'Storage device'}</TooltipText></b><small>{drive.mount || 'Not mounted'} · {drive.device}</small></span>
     </div>
     <strong>{drive.capacity || '—'}</strong>
-    <em>{Number.isFinite(drive.usage) ? `${drive.usage}% USED` : 'USAGE N/A'}</em>
+    <em className={usageTone} title={pressure ? `Above the ${pressure === 'critical' ? '90' : '80'}% disk pressure threshold` : undefined}>
+      {Number.isFinite(drive.usage) ? `${drive.usage}% USED` : 'USAGE N/A'}
+    </em>
     <i className={`health ${drive.health || 'unavailable'}`}>{healthLabel(drive.health)}</i>
   </div>
 }
@@ -64,6 +68,7 @@ function DeviceCard({ device, index, stale }) {
   const status = deviceStatus(device, stale)
   const Icon = icons[device.type] || Server
   const usage = device.usage || {}
+  const drives = device.drives || []
   return <article className={`device-card accent-${device.accent || 'green'}`} style={/** @type {import('react').CSSProperties} */ ({ '--delay': `${index * 70}ms` })}>
     <div className="card-head">
       <div className="device-icon"><Icon size={22} /></div>
@@ -91,7 +96,12 @@ function DeviceCard({ device, index, stale }) {
       <Meter label="GPU LOAD" value={usage.gpu} Icon={Gauge} />
       {Number.isFinite(usage.gpu_vram) && <Meter label="GPU VRAM" value={usage.gpu_vram} Icon={Layers} />}
       <Meter label="MEMORY" value={usage.memory} Icon={MemoryStick} />
-      <Meter label="STORAGE" value={usage.disk} Icon={HardDrive} />
+      <Meter
+        label="STORAGE"
+        value={usage.disk}
+        Icon={HardDrive}
+        tone={(() => { const pressure = driveUsageStatus(drives.find(drive => drive.primary) || drives[0]); return pressure === 'critical' ? 'danger' : pressure === 'warning' ? 'warn' : '' })()}
+      />
       {Number.isFinite(usage.temperature) && <Meter label="THERMAL" value={usage.temperature} Icon={Thermometer} unit="°C" />}
     </div>
     {(usage.net_rx_rate || usage.net_tx_rate || usage.disk_read_rate || usage.disk_write_rate) && (

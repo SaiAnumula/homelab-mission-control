@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPoller, deviceStatus, validateTelemetry } from '../src/polling.js'
+import { createPoller, deviceStatus, driveUsageStatus, validateTelemetry } from '../src/polling.js'
 const data = { devices: [{ id: 'fixture', name: 'Fixture', online: true }] }
 function harness(fetcher) {
   const timers = new Map(), events = []; let id = 0
@@ -46,6 +46,20 @@ test('status distinguishes down, degraded, stale and fresh up', () => {
   assert.equal(deviceStatus({ ...fixture, collectedAt: new Date(1).toISOString() }, false, 100001), 'stale')
   assert.equal(deviceStatus({ ...fixture, drives: [{ health: 'warning' }] }, false, 100001), 'degraded')
   assert.equal(deviceStatus({ ...fixture, status: 'degraded' }, false, 100001), 'degraded')
+})
+
+test('disk pressure thresholds degrade the card regardless of agent version', () => {
+  const fixture = { online: true, checkedAt: new Date(100000).toISOString() }
+  // Newer agents send usage_status; older agents only the rounded usage number.
+  for (const drive of [{ usage_status: 'warning' }, { usage_status: 'critical' }, { usage: 80 }, { usage: 90 }, { usage_status: 'ok', usage: 91 }]) {
+    assert.equal(deviceStatus({ ...fixture, drives: [drive] }, false, 100001), 'degraded', JSON.stringify(drive))
+  }
+  for (const drive of [{ usage_status: 'ok' }, { usage: 76 }, { usage: null }, { usage_status: null }, {}]) {
+    assert.equal(deviceStatus({ ...fixture, drives: [drive] }, false, 100001), 'up', JSON.stringify(drive))
+  }
+  assert.equal(driveUsageStatus({ usage_status: 'critical' }), 'critical')
+  assert.equal(driveUsageStatus({ usage: 76 }), null)
+  assert.equal(driveUsageStatus({}), null)
 })
 
 test('a synchronous transport failure releases pending for manual retry', async () => {

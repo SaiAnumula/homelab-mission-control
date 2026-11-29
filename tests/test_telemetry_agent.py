@@ -37,6 +37,29 @@ class StorageTests(unittest.TestCase):
     def setUp(self):
         telemetry_agent._HEALTH_CACHE = {}
 
+    def test_disk_usage_status_maps_to_the_playbook_ceilings(self):
+        for usage, expected in ((None, None), (0, "ok"), (76, "ok"), (79, "ok"),
+                                (80, "warning"), (89, "warning"), (90, "critical"),
+                                (100, "critical")):
+            with self.subTest(usage=usage):
+                self.assertEqual(telemetry_agent.disk_usage_status(usage), expected)
+
+    @patch.object(telemetry_agent, "drive_health", return_value="healthy")
+    @patch.object(telemetry_agent.shutil, "disk_usage")
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_storage_details_reports_disk_pressure_per_drive(self, run, _which, usage, _health):
+        run.return_value = Completed(json.dumps({"blockdevices": [
+            {"name": "/dev/sda", "type": "disk", "size": 128_000_000_000, "model": "Boot SSD", "mountpoints": [],
+             "children": [{"name": "/dev/sda2", "type": "part", "size": 127_000_000_000, "mountpoints": ["/"]}]},
+        ]}), 0)
+        for used, expected in ((96_000_000_000, "ok"), (103_000_000_000, "warning"), (116_000_000_000, "critical")):
+            with self.subTest(expected=expected):
+                usage.return_value = Usage(128_000_000_000, used, 128_000_000_000 - used)
+                drives = telemetry_agent.storage_details()
+                self.assertEqual(drives[0]["usage_status"], expected)
+        self.assertEqual(drives[0]["usage_status"], "critical")
+
     @patch.dict(os.environ, {"MISSION_CONTROL_SMARTCTL_SUDO": "1"})
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/sbin/smartctl")
     @patch.object(telemetry_agent.subprocess, "run")
@@ -65,6 +88,14 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(drives[0]["primary"])
         self.assertEqual(drives[1]["capacity"], "2 TB")
         self.assertEqual(drives[1]["mount"], "/mnt/data")
+        self.assertEqual(drives[0]["usage_status"], "ok")
+
+    @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100_000_000_000, 90_000_000_000, 10_000_000_000))
+    @patch.object(telemetry_agent.shutil, "which", return_value=None)
+    def test_lsblk_fallback_drive_still_carries_usage_status(self, _which, _usage):
+        drives = telemetry_agent.storage_details()
+        self.assertEqual(drives[0]["usage"], 90)
+        self.assertEqual(drives[0]["usage_status"], "critical")
 
 
 class DriveHealthTests(unittest.TestCase):

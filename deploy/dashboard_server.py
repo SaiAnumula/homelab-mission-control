@@ -21,6 +21,10 @@ DEVICES = Path(os.environ.get("MISSION_CONTROL_DEVICES", ROOT / "devices.json"))
 DIST = ROOT / "dist"
 MAX_FETCH_WORKERS = 8
 LOGGER = logging.getLogger(__name__)
+# Disk pressure ceilings mirror the agent's policy so older agents that only
+# report a usage number still get threshold semantics server-side.
+DISK_WARNING_PCT = float(os.environ.get("MISSION_CONTROL_DISK_WARNING_PCT", "80"))
+DISK_CRITICAL_PCT = float(os.environ.get("MISSION_CONTROL_DISK_CRITICAL_PCT", "90"))
 
 
 HEALTHY_CHECK_SECONDS = 10
@@ -104,7 +108,7 @@ def validate_stats(stats):
                                   or isinstance(value, (int, float)) and not math.isfinite(value)):
             raise ValueError(f"Invalid telemetry: usage.{key} must be a finite number, string or null")
     string_fields = {
-        "drives": ("name", "device", "model", "capacity", "mount", "health"),
+        "drives": ("name", "device", "model", "capacity", "mount", "health", "usage_status"),
         "containers": ("name", "state", "status", "health"),
         "services": ("id", "name", "state", "detail"),
     }
@@ -120,6 +124,24 @@ def validate_stats(stats):
     return {key: stats[key] for key in TELEMETRY_FIELDS if key in stats}
 
 
+def drive_usage_status(drive):
+    """Return a drive's disk pressure class, deriving it for older agents.
+
+    Newer agents send an explicit ``usage_status``; agents that only report
+    the rounded ``usage`` percent still get the same threshold semantics.
+    """
+    status = drive.get("usage_status")
+    if status in ("warning", "critical"):
+        return status
+    usage = drive.get("usage")
+    if isinstance(usage, (int, float)) and not isinstance(usage, bool):
+        if usage >= DISK_CRITICAL_PCT:
+            return "critical"
+        if usage >= DISK_WARNING_PCT:
+            return "warning"
+    return None
+
+
 def telemetry_status(stats):
     if not stats.get("online"):
         return "down"
@@ -128,7 +150,8 @@ def telemetry_status(stats):
     ) or any(
         container.get("state") != "running" or container.get("health") in ("unhealthy", "starting")
         for container in stats.get("containers", [])
-    ) or any(drive.get("health") in ("warning", "failing") for drive in stats.get("drives", []))
+    ) or any(drive.get("health") in ("warning", "failing") for drive in stats.get("drives", [])
+    ) or any(drive_usage_status(drive) in ("warning", "critical") for drive in stats.get("drives", []))
     return "degraded" if degraded else "up"
 
 

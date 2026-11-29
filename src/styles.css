@@ -557,6 +557,15 @@ button:disabled {
   color: var(--text-muted);
 }
 
+/* Disk pressure tones match the 80/90 policy behind the status computation. */
+.drive-row > em.warn {
+  color: var(--amber);
+}
+
+.drive-row > em.danger {
+  color: var(--red);
+}
+
 .drive-row > .health {
   padding: 2px 4px;
   border: 1px solid var(--border-health-na);

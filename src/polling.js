@@ -1,5 +1,22 @@
 // Allows for one missed 10s collection plus browser and server poll offsets.
 const FRESHNESS_MS = 35000
+// Disk pressure ceilings mirror the agent and server policy (playbook: 80/90).
+export const DISK_WARNING_PCT = 80
+export const DISK_CRITICAL_PCT = 90
+/**
+ * A drive's disk pressure class: 'warning' at 80% used, 'critical' at 90%.
+ * Older agents without an explicit usage_status still get the same semantics
+ * derived from their rounded usage percent; unknown usage stays null.
+ */
+export function driveUsageStatus(drive) {
+  if (['warning', 'critical'].includes(drive?.usage_status)) return drive.usage_status
+  const usage = drive?.usage
+  if (Number.isFinite(usage)) {
+    if (usage >= DISK_CRITICAL_PCT) return 'critical'
+    if (usage >= DISK_WARNING_PCT) return 'warning'
+  }
+  return null
+}
 export function deviceStatus(device, stale = false, now = Date.now()) {
   const checked = Date.parse(device.checkedAt)
   const collected = device.collectedAt ? Date.parse(device.collectedAt) : checked
@@ -7,7 +24,7 @@ export function deviceStatus(device, stale = false, now = Date.now()) {
   if (device.status === 'down') return 'down'
   if (!Number.isFinite(checked) || !Number.isFinite(collected) || now - Math.min(checked, collected) > FRESHNESS_MS) return 'stale'
   if (!device.online) return 'down'
-  if (device.status === 'degraded' || device.drives?.some(item => ['warning', 'failing'].includes(item.health)) || device.containers?.some(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)) || device.services?.some(item => item.state !== 'active')) return 'degraded'
+  if (device.status === 'degraded' || device.drives?.some(item => ['warning', 'failing'].includes(item.health) || ['warning', 'critical'].includes(driveUsageStatus(item))) || device.containers?.some(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)) || device.services?.some(item => item.state !== 'active')) return 'degraded'
   return 'up'
 }
 export function validateTelemetry(data) {

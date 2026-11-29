@@ -113,6 +113,33 @@ class TelemetryValidationTests(unittest.TestCase):
                 self.assertEqual(result["docker_status"], status)
         self.assertEqual(self.fetch({"online": True, "docker_status": 5})["status"], "down")
 
+    def test_disk_pressure_degrades_regardless_of_agent_version(self):
+        # Newer agents send an explicit usage_status; older ones only a number.
+        for extra in ({"drives": [{"usage_status": "warning", "usage": 80}]},
+                      {"drives": [{"usage_status": "critical", "usage": 90}]},
+                      {"drives": [{"usage": 91}]},
+                      {"drives": [{"usage": 80}]}):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.fetch({"online": True, **extra})["status"], "degraded")
+        for extra in ({"drives": [{"usage_status": "ok", "usage": 76}]},
+                      {"drives": [{"usage": 76}]},
+                      {"drives": [{"usage": None}]},
+                      {"drives": [{"usage_status": None}]},
+                      {"drives": []}):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.fetch({"online": True, **extra})["status"], "up")
+        # usage_status must be a string, like the other display fields.
+        self.assertEqual(self.fetch({"online": True, "drives": [{"usage_status": 90}]})["status"], "down")
+
+    def test_drive_usage_status_honors_explicit_and_derived_pressure(self):
+        for drive, expected in (({"usage_status": "critical", "usage": 40}, "critical"),
+                                ({"usage_status": "warning"}, "warning"),
+                                ({"usage": 90}, "critical"), ({"usage": 80}, "warning"),
+                                ({"usage": 76}, None), ({"usage": None}, None),
+                                ({}, None), ({"usage": True}, None)):
+            with self.subTest(drive=drive):
+                self.assertEqual(dashboard.drive_usage_status(drive), expected)
+
     def test_json_response_has_error_status_and_no_store(self):
         handler = object.__new__(dashboard.Handler)
         handler.send_response = Mock()

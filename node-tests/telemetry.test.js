@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { collectDevices, createCachedCollector, fetchTelemetry, MAX_HEALTH_BYTES, MAX_TELEMETRY_BYTES, publicDevice, readJson, validateDevices } from '../telemetry.js'
+import { collectDevices, createCachedCollector, fetchTelemetry, driveUsageStatus, MAX_HEALTH_BYTES, MAX_TELEMETRY_BYTES, publicDevice, readJson, validateDevices } from '../telemetry.js'
 const device = { id: 'fixture', name: 'Fixture', endpoint: 'demo', token: 'fixture-only' }
 test('configuration errors fail explicitly before collecting', async () => {
   for (const invalid of [[{ ...device, label: {} }], {}, [device, device], [{ ...device, endpoint: 'file:///fixture' }], [{ ...device, endpoint: 'https://user:password@example.invalid' }]]) assert.throws(() => validateDevices(invalid))
@@ -48,6 +48,24 @@ test('a failing docker collector degrades instead of reading as zero containers'
   assert.equal(publicDevice(device, { ...base, error: 'Docker status unavailable' }).status, 'degraded')
   assert.equal(publicDevice(device, { ...base, error: null }).status, 'up')
   for (const invalid of [{ ...base, docker_status: 5 }, { ...base, error: 5 }]) assert.throws(() => publicDevice(device, invalid))
+})
+
+test('disk pressure thresholds degrade the node dashboard like the python one', () => {
+  const base = { online: true, usage: { cpu: 5 } }
+  // Newer agents send usage_status; older ones only the rounded usage number,
+  // and both get identical threshold semantics from publicDevice.
+  for (const drive of [{ usage_status: 'warning' }, { usage_status: 'critical' }, { usage: 80 }, { usage: 90 }]) {
+    assert.equal(publicDevice(device, { ...base, drives: [drive] }).status, 'degraded', JSON.stringify(drive))
+  }
+  for (const drive of [{ usage_status: 'ok', usage: 76 }, { usage: 76 }, { usage: null }, {}]) {
+    assert.equal(publicDevice(device, { ...base, drives: [drive] }).status, 'up', JSON.stringify(drive))
+  }
+  const healthy = publicDevice(device, { ...base, drives: [{ usage_status: 'ok', usage: 76 }] })
+  assert.equal(healthy.drives[0].usage_status, 'ok')
+  assert.equal(driveUsageStatus({ usage_status: 'critical', usage: 40 }), 'critical')
+  assert.equal(driveUsageStatus({ usage: 90 }), 'critical')
+  assert.equal(driveUsageStatus({ usage: 80 }), 'warning')
+  assert.equal(driveUsageStatus({ usage: 76 }), null)
 })
 
 const streamOf = (...chunks) => new ReadableStream({ start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close() } })

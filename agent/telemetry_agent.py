@@ -21,6 +21,10 @@ MAX_HEALTH_WORKERS = 8
 # SMART health changes slowly, and probing it every round keeps disks from sleeping.
 SMART_INTERVAL_SECONDS = float(os.environ.get("MISSION_CONTROL_SMART_INTERVAL", "600"))
 SMART_STANDBY_EXIT = 3  # smartctl exit status for a drive it skipped because it was asleep
+# Disk pressure ceilings match the remediation playbook: 80% warning, 90%
+# critical, evaluated for the root filesystem and every other tracked mount.
+DISK_WARNING_PCT = float(os.environ.get("MISSION_CONTROL_DISK_WARNING_PCT", "80"))
+DISK_CRITICAL_PCT = float(os.environ.get("MISSION_CONTROL_DISK_CRITICAL_PCT", "90"))
 _PREV_IO_SAMPLE = None  # (timestamp, rx_bytes, tx_bytes, read_bytes, write_bytes)
 _PREV_CPU_SAMPLE = None  # (timestamp, total_jiffies, idle_jiffies)
 _HEALTH_CACHE = {}  # device path -> (checked_at, status)
@@ -288,15 +292,33 @@ def _walk_devices(devices):
         yield from _walk_devices(device.get("children", []))
 
 
+def disk_usage_status(usage):
+    """Classify a drive's used percentage against the disk pressure ceilings.
+
+    ``None`` means usage is unknown (an unmounted drive); it is never mapped
+    onto a pass/fail class, mirroring how unknown SMART health stays
+    ``unavailable`` instead of healthy.
+    """
+    if usage is None:
+        return None
+    if usage >= DISK_CRITICAL_PCT:
+        return "critical"
+    if usage >= DISK_WARNING_PCT:
+        return "warning"
+    return "ok"
+
+
 def storage_details():
     """Return physical disks, with the root filesystem's disk listed first."""
     if not shutil.which("lsblk"):
         disk = shutil.disk_usage("/")
+        usage = round(100 * disk.used / disk.total)
         return [{
             "name": "Root filesystem", "device": "/", "model": "",
             "capacity": decimal_capacity(disk.total), "size_bytes": disk.total,
             "mount": "/", "used_bytes": disk.used,
-            "usage": round(100 * disk.used / disk.total), "health": "unavailable", "primary": True,
+            "usage": usage, "usage_status": disk_usage_status(usage),
+            "health": "unavailable", "primary": True,
         }]
     try:
         result = subprocess.run(
@@ -338,12 +360,14 @@ def storage_details():
                 pass
         candidate["used_bytes"] = used
         candidate["usage"] = usage
+        candidate["usage_status"] = disk_usage_status(usage)
         candidate["health"] = health.get(candidate["device"], "unavailable")
         drives.append({
             "name": candidate["name"], "device": candidate["device"], "model": candidate["model"],
             "capacity": candidate["capacity"], "size_bytes": candidate["size_bytes"],
             "mount": candidate["mount"], "used_bytes": candidate["used_bytes"],
-            "usage": candidate["usage"], "health": candidate["health"], "primary": candidate["primary"],
+            "usage": candidate["usage"], "usage_status": candidate["usage_status"],
+            "health": candidate["health"], "primary": candidate["primary"],
         })
     return sorted(drives, key=lambda drive: (not drive["primary"], drive["name"]))
 

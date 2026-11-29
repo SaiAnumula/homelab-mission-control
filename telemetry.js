@@ -41,7 +41,7 @@ export function publicDevice(device, stats, checkedAt) {
   for (const [key, value] of Object.entries(result.usage)) {
     if (value !== null && (key.endsWith('_rate') ? typeof value !== 'string' : !Number.isFinite(value))) throw new Error('Invalid telemetry usage')
   }
-  for (const [key, names] of Object.entries({ drives: ['name', 'device', 'model', 'capacity', 'size_bytes', 'mount', 'used_bytes', 'usage', 'health', 'primary'], containers: ['name', 'state', 'status', 'health'], services: ['id', 'name', 'state', 'detail'] })) {
+  for (const [key, names] of Object.entries({ drives: ['name', 'device', 'model', 'capacity', 'size_bytes', 'mount', 'used_bytes', 'usage', 'usage_status', 'health', 'primary'], containers: ['name', 'state', 'status', 'health'], services: ['id', 'name', 'state', 'detail'] })) {
     if (stats[key] !== undefined && (!Array.isArray(stats[key]) || stats[key].some(item => !object(item)))) throw new Error('Invalid telemetry payload')
     result[key] = (stats[key] || []).map(item => {
       if (['containers', 'services'].includes(key) && (typeof item.name !== 'string' || typeof item.state !== 'string')) throw new Error('Invalid telemetry item')
@@ -50,7 +50,7 @@ export function publicDevice(device, stats, checkedAt) {
   }
   // Trusted configuration wins; endpoint and credentials never reach the client.
   // A failing Docker collector must be visible, not read as zero containers.
-  const degraded = result.error != null || result.docker_status === 'error' || result.drives.some(item => ['warning', 'failing'].includes(item.health)) || result.containers.some(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)) || result.services.some(item => item.state !== 'active')
+  const degraded = result.error != null || result.docker_status === 'error' || result.drives.some(item => ['warning', 'failing'].includes(item.health) || ['warning', 'critical'].includes(driveUsageStatus(item))) || result.containers.some(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)) || result.services.some(item => item.state !== 'active')
   return { ...result, ...fields(device, ['id', 'name', 'label', 'type', 'accent']), online: stats.online, status: !result.online ? 'down' : degraded ? 'degraded' : 'up', checkedAt }
 }
 export function createCachedCollector(collect, { ttl = 10000, now = Date.now } = {}) {
@@ -72,6 +72,17 @@ export async function collectDevices(devices, collect, now = () => new Date().to
 // Byte ceilings matching the Python dashboard: 1 MiB stats, 16 KiB health.
 export const MAX_TELEMETRY_BYTES = 1024 * 1024
 export const MAX_HEALTH_BYTES = 16 * 1024
+
+// Disk pressure ceilings mirror agent/telemetry_agent.py and the playbook.
+export const DISK_WARNING_PCT = Number(process.env.MISSION_CONTROL_DISK_WARNING_PCT ?? 80)
+export const DISK_CRITICAL_PCT = Number(process.env.MISSION_CONTROL_DISK_CRITICAL_PCT ?? 90)
+export function driveUsageStatus(drive) {
+  if (['warning', 'critical'].includes(drive?.usage_status)) return drive.usage_status
+  const usage = drive?.usage
+  if (usage != null && !Number.isNaN(Number(usage)) && Number(usage) >= DISK_CRITICAL_PCT) return 'critical'
+  if (usage != null && !Number.isNaN(Number(usage)) && Number(usage) >= DISK_WARNING_PCT) return 'warning'
+  return null
+}
 
 export async function readJson(response, maxBytes) {
   let bytes
