@@ -21,10 +21,30 @@ MAX_HEALTH_WORKERS = 8
 # SMART health changes slowly, and probing it every round keeps disks from sleeping.
 SMART_INTERVAL_SECONDS = float(os.environ.get("MISSION_CONTROL_SMART_INTERVAL", "600"))
 SMART_STANDBY_EXIT = 3  # smartctl exit status for a drive it skipped because it was asleep
+def resolve_disk_thresholds(warn_raw=None, crit_raw=None, default_warn=80.0, default_crit=90.0):
+    """Parse disk pressure ceilings, falling back safely on malformed or inverted overrides."""
+    def _parse(raw, fallback):
+        if raw is None or str(raw).strip() == "":
+            return fallback
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return None
+        return val if math.isfinite(val) and 0 < val <= 100 else None
+
+    warn = _parse(warn_raw, default_warn)
+    crit = _parse(crit_raw, default_crit)
+    if warn is None or crit is None or warn >= crit:
+        return default_warn, default_crit
+    return warn, crit
+
+
 # Disk pressure ceilings match the remediation playbook: 80% warning, 90%
 # critical, evaluated for the root filesystem and every other tracked mount.
-DISK_WARNING_PCT = float(os.environ.get("MISSION_CONTROL_DISK_WARNING_PCT", "80"))
-DISK_CRITICAL_PCT = float(os.environ.get("MISSION_CONTROL_DISK_CRITICAL_PCT", "90"))
+DISK_WARNING_PCT, DISK_CRITICAL_PCT = resolve_disk_thresholds(
+    os.environ.get("MISSION_CONTROL_DISK_WARNING_PCT"),
+    os.environ.get("MISSION_CONTROL_DISK_CRITICAL_PCT"),
+)
 _PREV_IO_SAMPLE = None  # (timestamp, rx_bytes, tx_bytes, read_bytes, write_bytes)
 _PREV_CPU_SAMPLE = None  # (timestamp, total_jiffies, idle_jiffies)
 _HEALTH_CACHE = {}  # device path -> (checked_at, status)

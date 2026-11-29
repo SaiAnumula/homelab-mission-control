@@ -42,7 +42,7 @@ function DriveRow({ drive, primary = false }) {
       <span><b><TooltipText>{drive.model || drive.name || 'Storage device'}</TooltipText></b><small>{drive.mount || 'Not mounted'} · {drive.device}</small></span>
     </div>
     <strong>{drive.capacity || '—'}</strong>
-    <em className={usageTone} title={pressure ? `Above the ${pressure === 'critical' ? '90' : '80'}% disk pressure threshold` : undefined}>
+    <em className={usageTone} title={pressure ? `Above the ${pressure} disk pressure threshold` : undefined}>
       {Number.isFinite(drive.usage) ? `${drive.usage}% USED` : 'USAGE N/A'}
     </em>
     <i className={`health ${drive.health || 'unavailable'}`}>{healthLabel(drive.health)}</i>

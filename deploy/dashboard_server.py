@@ -21,10 +21,30 @@ DEVICES = Path(os.environ.get("MISSION_CONTROL_DEVICES", ROOT / "devices.json"))
 DIST = ROOT / "dist"
 MAX_FETCH_WORKERS = 8
 LOGGER = logging.getLogger(__name__)
+def resolve_disk_thresholds(warn_raw=None, crit_raw=None, default_warn=80.0, default_crit=90.0):
+    """Parse disk pressure ceilings, falling back safely on malformed or inverted overrides."""
+    def _parse(raw, fallback):
+        if raw is None or str(raw).strip() == "":
+            return fallback
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return None
+        return val if math.isfinite(val) and 0 < val <= 100 else None
+
+    warn = _parse(warn_raw, default_warn)
+    crit = _parse(crit_raw, default_crit)
+    if warn is None or crit is None or warn >= crit:
+        return default_warn, default_crit
+    return warn, crit
+
+
 # Disk pressure ceilings mirror the agent's policy so older agents that only
 # report a usage number still get threshold semantics server-side.
-DISK_WARNING_PCT = float(os.environ.get("MISSION_CONTROL_DISK_WARNING_PCT", "80"))
-DISK_CRITICAL_PCT = float(os.environ.get("MISSION_CONTROL_DISK_CRITICAL_PCT", "90"))
+DISK_WARNING_PCT, DISK_CRITICAL_PCT = resolve_disk_thresholds(
+    os.environ.get("MISSION_CONTROL_DISK_WARNING_PCT"),
+    os.environ.get("MISSION_CONTROL_DISK_CRITICAL_PCT"),
+)
 
 
 HEALTHY_CHECK_SECONDS = 10

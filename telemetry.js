@@ -85,8 +85,25 @@ export const MAX_TELEMETRY_BYTES = 1024 * 1024
 export const MAX_HEALTH_BYTES = 16 * 1024
 
 // Disk pressure ceilings mirror agent/telemetry_agent.py and the playbook.
-export const DISK_WARNING_PCT = Number(process.env.MISSION_CONTROL_DISK_WARNING_PCT ?? 80)
-export const DISK_CRITICAL_PCT = Number(process.env.MISSION_CONTROL_DISK_CRITICAL_PCT ?? 90)
+export function resolveDiskThresholds(warnRaw, critRaw, defaultWarn = 80, defaultCrit = 90) {
+  const parse = (raw, fallback) => {
+    if (raw == null || String(raw).trim() === '') return fallback
+    const val = Number(raw)
+    return Number.isFinite(val) && val > 0 && val <= 100 ? val : null
+  }
+  const warning = parse(warnRaw, defaultWarn)
+  const critical = parse(critRaw, defaultCrit)
+  if (warning == null || critical == null || warning >= critical) {
+    return { warning: defaultWarn, critical: defaultCrit }
+  }
+  return { warning, critical }
+}
+const { warning: _diskWarn, critical: _diskCrit } = resolveDiskThresholds(
+  process.env.MISSION_CONTROL_DISK_WARNING_PCT,
+  process.env.MISSION_CONTROL_DISK_CRITICAL_PCT,
+)
+export const DISK_WARNING_PCT = _diskWarn
+export const DISK_CRITICAL_PCT = _diskCrit
 export function driveUsageStatus(drive) {
   if (['warning', 'critical'].includes(drive?.usage_status)) return drive.usage_status
   const usage = drive?.usage

@@ -367,6 +367,13 @@ class BtrfsDeviceStatsTests(unittest.TestCase):
                 self.assertEqual(telemetry_agent.btrfs_device_stats(), [
                     {"mount": "/mnt/pool", "status": "unavailable", "errors": None, "total_errors": None},
                 ])
+                self.assertEqual(run.call_args.kwargs.get("timeout"), 3)
+
+    def test_disk_threshold_env_validation_falls_back_cleanly(self):
+        self.assertEqual(telemetry_agent.resolve_disk_thresholds("75", "85"), (75.0, 85.0))
+        for bad in (("abc", "90"), ("80", "nan"), ("90", "80"), ("85", "85"), ("0", "90"), ("80", "105")):
+            with self.subTest(bad=bad):
+                self.assertEqual(telemetry_agent.resolve_disk_thresholds(*bad), (80.0, 90.0))
 
     @patch.object(telemetry_agent.shutil, "which", return_value=None)
     @patch.object(telemetry_agent, "read", return_value="/dev/sda1 / btrfs rw 0 0\n")

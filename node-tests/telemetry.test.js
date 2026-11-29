@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { collectDevices, createCachedCollector, fetchTelemetry, driveUsageStatus, MAX_HEALTH_BYTES, MAX_TELEMETRY_BYTES, publicDevice, readJson, validateDevices } from '../telemetry.js'
+import { collectDevices, createCachedCollector, fetchTelemetry, driveUsageStatus, resolveDiskThresholds, MAX_HEALTH_BYTES, MAX_TELEMETRY_BYTES, publicDevice, readJson, validateDevices } from '../telemetry.js'
 const device = { id: 'fixture', name: 'Fixture', endpoint: 'demo', token: 'fixture-only' }
 test('configuration errors fail explicitly before collecting', async () => {
   for (const invalid of [[{ ...device, label: {} }], {}, [device, device], [{ ...device, endpoint: 'file:///fixture' }], [{ ...device, endpoint: 'https://user:password@example.invalid' }]]) assert.throws(() => validateDevices(invalid))
@@ -182,4 +182,12 @@ test('health checks stay single attempt with a 16 KiB ceiling', async () => {
     timeouts: [1000], maxBytes: MAX_HEALTH_BYTES, timeoutSignal,
     fetchFn: async () => ({ ok: true, body: streamOf(new TextEncoder().encode('x'.repeat(MAX_HEALTH_BYTES + 1))) }),
   }), /size limit/)
+})
+
+test('disk threshold overrides reject non-numeric, out-of-range, and inverted values', () => {
+  assert.deepEqual(resolveDiskThresholds('75', '85'), { warning: 75, critical: 85 })
+  assert.deepEqual(resolveDiskThresholds(undefined, undefined), { warning: 80, critical: 90 })
+  for (const [w, c] of [['abc', '90'], ['80', 'NaN'], ['90', '80'], ['85', '85'], ['-5', '90'], ['80', '101'], ['Infinity', '90']]) {
+    assert.deepEqual(resolveDiskThresholds(w, c), { warning: 80, critical: 90 })
+  }
 })
