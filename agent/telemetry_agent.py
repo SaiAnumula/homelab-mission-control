@@ -476,7 +476,7 @@ def parse_btrfs_device_stats(stdout):
     totals = dict.fromkeys(BTRFS_ERROR_KEYS, 0)
     seen = False
     for line in stdout.splitlines():
-        match = re.match(r"\[[^]]+\]\.(\w+):?\s*(\d+)$", line.strip())
+        match = re.match(r"\[[^]]+\]\.(\w+)(?:\s+|:\s*)(\d+)$", line.strip())
         if match and match.group(1) in totals:
             totals[match.group(1)] += int(match.group(2))
             seen = True

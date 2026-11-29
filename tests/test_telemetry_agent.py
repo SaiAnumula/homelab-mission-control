@@ -322,7 +322,9 @@ class BtrfsDeviceStatsTests(unittest.TestCase):
 
     def test_parser_reports_unknown_output_as_unavailable(self):
         for stdout in ("", "not btrfs output\n", "[/dev/sda1].mystery_errs: 7\n",
-                       "[/dev/sda1].corruption_errs: many\n"):
+                       "[/dev/sda1].corruption_errs: many\n",
+                       "[/dev/sda1].corruption_errs5\n",
+                       "[/dev/sda1].corruption_errs55\n"):
             with self.subTest(stdout=stdout):
                 self.assertIsNone(telemetry_agent.parse_btrfs_device_stats(stdout))
 
