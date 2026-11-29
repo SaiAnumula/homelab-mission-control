@@ -306,6 +306,20 @@ class BtrfsDeviceStatsTests(unittest.TestCase):
     def test_parser_sums_known_counters_across_devices(self):
         self.assertEqual(telemetry_agent.parse_btrfs_device_stats(self.STATS_OUTPUT), self.SUMMED)
 
+    def test_parser_reads_real_whitespace_separated_output(self):
+        # Real `btrfs device stats` separates key and value with spaces, not a colon.
+        real = (
+            "[/dev/nvme0n1p2].write_io_errs    0\n"
+            "[/dev/nvme0n1p2].read_io_errs     0\n"
+            "[/dev/nvme0n1p2].flush_io_errs    0\n"
+            "[/dev/nvme0n1p2].corruption_errs  5\n"
+            "[/dev/nvme0n1p2].generation_errs  0\n"
+        )
+        self.assertEqual(
+            telemetry_agent.parse_btrfs_device_stats(real),
+            {"write_io_errs": 0, "read_io_errs": 0, "flush_io_errs": 0,
+             "corruption_errs": 5, "generation_errs": 0})
+
     def test_parser_reports_unknown_output_as_unavailable(self):
         for stdout in ("", "not btrfs output\n", "[/dev/sda1].mystery_errs: 7\n",
                        "[/dev/sda1].corruption_errs: many\n"):
