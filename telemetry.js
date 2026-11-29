@@ -161,8 +161,12 @@ export async function collectDockerContainers({ exec = execFileAsync, env = proc
     let item
     try { item = JSON.parse(line) } catch { throw new Error('Docker status check returned invalid data') }
     if (!object(item) || [item.Names, item.State, item.Status].some(value => typeof value !== 'string')) throw new Error('Docker status check returned invalid data')
-    const health = item.Status.includes('(healthy)') ? 'healthy' : item.Status.includes('(unhealthy)') ? 'unhealthy' : item.Status.includes('(health: starting)') ? 'starting' : null
-    containers.push({ name: item.Names, state: item.State.toLowerCase(), status: item.Status, health })
+    const state = item.State.toLowerCase()
+    // Mirrors agent/telemetry_agent.py: a running container whose image has no
+    // HEALTHCHECK reports no_healthcheck instead of an unverified null, so the
+    // UI can tell verified-healthy apart from never-probed.
+    const health = item.Status.includes('(healthy)') ? 'healthy' : item.Status.includes('(unhealthy)') ? 'unhealthy' : item.Status.includes('(health: starting)') ? 'starting' : state === 'running' ? 'no_healthcheck' : null
+    containers.push({ name: item.Names, state, status: item.Status, health })
   }
   return containers
 }

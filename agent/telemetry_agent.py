@@ -402,6 +402,7 @@ def docker_containers():
             raise RuntimeError("Docker status check returned invalid data") from error
         if not isinstance(item, dict):
             raise RuntimeError("Docker status check returned invalid data")
+        state = item.get("State", "unknown").lower()
         status_str = item.get("Status", "")
         health = None
         if "(healthy)" in status_str:
@@ -410,9 +411,14 @@ def docker_containers():
             health = "unhealthy"
         elif "(health: starting)" in status_str:
             health = "starting"
+        elif state == "running":
+            # A running container Docker never probed (no HEALTHCHECK in its
+            # image) must not read as verified-healthy; unknown stays visibly
+            # unverified instead of degrading the device.
+            health = "no_healthcheck"
         containers.append({
             "name": item.get("Names", "unknown"),
-            "state": item.get("State", "unknown").lower(),
+            "state": state,
             "status": status_str,
             "health": health,
         })

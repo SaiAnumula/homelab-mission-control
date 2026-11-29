@@ -43,6 +43,7 @@ test('status distinguishes down, degraded, stale and fresh up', () => {
   assert.equal(deviceStatus(fixture, false, 135001), 'stale')
   assert.equal(deviceStatus({ ...fixture, online: false }, false, 100001), 'down')
   assert.equal(deviceStatus({ ...fixture, containers: [{ state: 'running', health: 'unhealthy' }] }, false, 100001), 'degraded')
+  assert.equal(deviceStatus({ ...fixture, containers: [{ state: 'running', health: 'no_healthcheck' }] }, false, 100001), 'up')
   assert.equal(deviceStatus({ ...fixture, collectedAt: new Date(1).toISOString() }, false, 100001), 'stale')
   assert.equal(deviceStatus({ ...fixture, drives: [{ health: 'warning' }] }, false, 100001), 'degraded')
   assert.equal(deviceStatus({ ...fixture, status: 'degraded' }, false, 100001), 'degraded')

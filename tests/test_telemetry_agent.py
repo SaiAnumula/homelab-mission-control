@@ -350,15 +350,19 @@ class ContainerAndIoTests(unittest.TestCase):
             '{"Names": "web", "State": "running", "Status": "Up 2 hours (healthy)"}\n'
             '{"Names": "db", "State": "running", "Status": "Up 5 days (unhealthy)"}\n'
             '{"Names": "worker", "State": "running", "Status": "Up 1 hour (health: starting)"}\n'
-            '{"Names": "cache", "State": "running", "Status": "Up 3 days"}\n',
+            '{"Names": "cache", "State": "running", "Status": "Up 3 days"}\n'
+            '{"Names": "plex", "State": "exited", "Status": "Exited (0) 3 minutes ago"}\n',
             0,
         )
         containers = telemetry_agent.docker_containers()
-        self.assertEqual(len(containers), 4)
+        self.assertEqual(len(containers), 5)
         self.assertEqual(containers[0]["health"], "healthy")
         self.assertEqual(containers[1]["health"], "unhealthy")
         self.assertEqual(containers[2]["health"], "starting")
-        self.assertIsNone(containers[3]["health"])
+        # A running container with no HEALTHCHECK is unverified, not healthy.
+        self.assertEqual(containers[3]["health"], "no_healthcheck")
+        # A stopped container's health is unknown rather than unverified.
+        self.assertIsNone(containers[4]["health"])
 
     def test_format_rate(self):
         self.assertEqual(telemetry_agent.format_rate(500), "500 B/s")

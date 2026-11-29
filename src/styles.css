@@ -724,6 +724,13 @@ button:disabled {
   box-shadow: 0 0 7px var(--glow-amber);
 }
 
+/* A running container whose image defines no HEALTHCHECK: unverified, so
+   it gets a muted marker without the healthy glow. */
+.pulse.nocheck {
+  background: var(--text-dim);
+  box-shadow: none;
+}
+
 .io-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

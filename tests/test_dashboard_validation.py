@@ -98,6 +98,15 @@ class TelemetryValidationTests(unittest.TestCase):
                 self.assertEqual(self.fetch({"online": True, **extra})["status"], "degraded")
         self.assertEqual(self.fetch({"online": False})["status"], "down")
 
+    def test_unverified_no_healthcheck_containers_stay_up(self):
+        # Unknown is not failing: a running container Docker never probed must
+        # not degrade the device, only read as unverified in the UI.
+        for extra in ({"containers": [{"name": "plex", "state": "running", "health": "no_healthcheck"}]},
+                      {"containers": [{"name": "plex", "state": "running", "health": None}]},
+                      {"containers": [{"name": "plex", "state": "running"}]}):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.fetch({"online": True, **extra})["status"], "up")
+
     def test_docker_collector_failure_degrades_an_otherwise_healthy_device(self):
         for extra in ({"docker_status": "error"},
                       {"docker_status": "error", "error": "Docker status check failed"},

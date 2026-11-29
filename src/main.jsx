@@ -69,6 +69,7 @@ function DeviceCard({ device, index, stale }) {
   const Icon = icons[device.type] || Server
   const usage = device.usage || {}
   const drives = device.drives || []
+  const dockerError = device.docker_status === 'error'
   return <article className={`device-card accent-${device.accent || 'green'}`} style={/** @type {import('react').CSSProperties} */ ({ '--delay': `${index * 70}ms` })}>
     <div className="card-head">
       <div className="device-icon"><Icon size={22} /></div>
@@ -116,20 +117,37 @@ function DeviceCard({ device, index, stale }) {
         </div>
       </div>
     )}
-    {!!device.containers?.length && <div className="containers">
-      <div className="section-title"><span><Box size={14}/> CONTAINERS</span><small>{device.containers.filter(c => c.state === 'running').length}/{device.containers.length} ACTIVE</small></div>
+    {!!(device.containers?.length || dockerError) && <div className="containers">
+      <div className="section-title">
+        <span><Box size={14}/> CONTAINERS</span>
+        <small>{dockerError ? 'DOCKER CHECK FAILED' : `${device.containers.filter(c => c.state === 'running').length}/${device.containers.length} ACTIVE`}</small>
+      </div>
+      {dockerError && <div className="container-row">
+        <span className="pulse unhealthy" />
+        <b>Docker collector</b>
+        <em>{device.error || 'Docker status check failed'}</em>
+      </div>}
       {device.containers.map((container) => {
-        const pulseClass = container.state !== 'running'
+        const running = container.state === 'running'
+        const pulseClass = !running
           ? 'stopped'
           : container.health === 'unhealthy'
           ? 'unhealthy'
           : container.health === 'starting'
           ? 'starting'
-          : ''
+          : container.health === 'healthy'
+          ? ''
+          : 'nocheck'
+        const healthPrefix = !running
+          ? ''
+          : container.health === 'healthy' ? 'HEALTHY · '
+          : container.health === 'unhealthy' ? 'UNHEALTHY · '
+          : container.health === 'starting' ? 'STARTING · '
+          : 'NO CHECK · '
         return <div className="container-row" key={container.name}>
-          <span className={`pulse ${pulseClass}`} />
+          <span className={`pulse ${pulseClass}`} title={healthPrefix.trim() || undefined} />
           <b><TooltipText>{container.name}</TooltipText></b>
-          <em>{container.health ? `${container.health.toUpperCase()} · ` : ''}{container.status || container.state}</em>
+          <em>{healthPrefix}{container.status || container.state}</em>
         </div>
       })}
     </div>}

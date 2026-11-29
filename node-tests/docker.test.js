@@ -63,6 +63,7 @@ test('docker ps output maps to the dashboard container shape', async () => {
     JSON.stringify({ Names: 'immich_server', State: 'Running', Status: 'Up 2 hours (healthy)' }),
     JSON.stringify({ Names: 'plex', State: 'Exited', Status: 'Exited (0) 3 minutes ago' }),
     JSON.stringify({ Names: 'fresh', State: 'Restarting', Status: 'Restarting (1) 4 seconds ago (health: starting)' }),
+    JSON.stringify({ Names: 'redis', State: 'Running', Status: 'Up 9 days' }),
     '',
   ].join('\n')
   const containers = await collectDockerContainers({
@@ -77,7 +78,17 @@ test('docker ps output maps to the dashboard container shape', async () => {
     { name: 'immich_server', state: 'running', status: 'Up 2 hours (healthy)', health: 'healthy' },
     { name: 'plex', state: 'exited', status: 'Exited (0) 3 minutes ago', health: null },
     { name: 'fresh', state: 'restarting', status: 'Restarting (1) 4 seconds ago (health: starting)', health: 'starting' },
+    // A running container without a HEALTHCHECK is unverified, not healthy.
+    { name: 'redis', state: 'running', status: 'Up 9 days', health: 'no_healthcheck' },
   ])
   // Unhealthy containers and non-running states degrade exactly like the agent payload.
   assert.equal(publicDevice(device, { ...base, containers }).status, 'degraded')
+})
+
+test('a running no_healthcheck container does not degrade the device', () => {
+  // Unknown is not failing: only genuinely unhealthy or starting states degrade.
+  const unverified = publicDevice(device, { ...base, containers: [{ name: 'plex', state: 'running', health: 'no_healthcheck' }] })
+  assert.equal(unverified.status, 'up')
+  assert.equal(unverified.containers[0].health, 'no_healthcheck')
+  assert.equal(publicDevice(device, { ...base, containers: [{ name: 'legacy', state: 'running', health: null }] }).status, 'up')
 })
