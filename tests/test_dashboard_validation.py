@@ -111,7 +111,8 @@ class TelemetryValidationTests(unittest.TestCase):
         clean = {"corruption_errs": 0, "read_io_errs": 0, "write_io_errs": 0,
                  "flush_io_errs": 0, "generation_errs": 0}
         corrupt = {**clean, "corruption_errs": 5}
-        for extra in ({"btrfs": [{"mount": "/", "status": "errors", "errors": corrupt, "total_errors": 5}]},
+        for extra in ({"btrfs": [{"mount": "/", "status": "errors", "errors": corrupt, "total_errors": 5, "last_error_at": "2026-12-07T05:10:00+00:00"}]},
+                      {"btrfs": [{"mount": "/", "status": "errors", "errors": corrupt, "total_errors": 5, "last_error_at": None}]},
                       # Counters are trusted even if the status field disagrees.
                       {"btrfs": [{"mount": "/", "status": "ok", "errors": corrupt, "total_errors": 5}]}):
             with self.subTest(extra=extra):
@@ -124,7 +125,8 @@ class TelemetryValidationTests(unittest.TestCase):
         for extra in ({"btrfs": {}}, {"btrfs": [None]},
                       {"btrfs": [{"mount": "/", "status": "errors", "errors": {"corruption_errs": "5"}, "total_errors": 5}]},
                       {"btrfs": [{"mount": 1, "status": "errors"}]},
-                      {"btrfs": [{"mount": "/", "status": "errors", "total_errors": True}]}):
+                      {"btrfs": [{"mount": "/", "status": "errors", "total_errors": True}]},
+                      {"btrfs": [{"mount": "/", "status": "errors", "last_error_at": 123}]}):
             with self.subTest(extra=extra):
                 self.assertEqual(self.fetch({"online": True, **extra})["status"], "down")
 

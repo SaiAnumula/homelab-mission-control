@@ -3,9 +3,11 @@ from tests import safety  # noqa: F401; deny live I/O in targeted test runs
 import json
 import os
 import subprocess
+import tempfile
 import time
 import unittest
 from collections import namedtuple
+from pathlib import Path
 from unittest.mock import patch
 
 from agent import telemetry_agent
@@ -303,6 +305,22 @@ class BtrfsDeviceStatsTests(unittest.TestCase):
     SUMMED = {"write_io_errs": 1, "read_io_errs": 2, "flush_io_errs": 0,
               "corruption_errs": 5, "generation_errs": 0}
 
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old_state_file = os.environ.get("MISSION_CONTROL_BTRFS_STATE_FILE")
+        os.environ["MISSION_CONTROL_BTRFS_STATE_FILE"] = str(Path(self._tmp.name) / "btrfs-state.json")
+        telemetry_agent._BTRFS_STATE = None
+        telemetry_agent._BTRFS_JOURNAL_CACHE = None
+
+    def tearDown(self):
+        if self._old_state_file is None:
+            os.environ.pop("MISSION_CONTROL_BTRFS_STATE_FILE", None)
+        else:
+            os.environ["MISSION_CONTROL_BTRFS_STATE_FILE"] = self._old_state_file
+        telemetry_agent._BTRFS_STATE = None
+        telemetry_agent._BTRFS_JOURNAL_CACHE = None
+        self._tmp.cleanup()
+
     def test_parser_sums_known_counters_across_devices(self):
         self.assertEqual(telemetry_agent.parse_btrfs_device_stats(self.STATS_OUTPUT), self.SUMMED)
 
@@ -342,46 +360,49 @@ class BtrfsDeviceStatsTests(unittest.TestCase):
     def test_host_without_btrfs_reports_none(self, _read):
         self.assertIsNone(telemetry_agent.btrfs_device_stats())
 
+    @patch.object(telemetry_agent, "_btrfs_last_journal_error_at", return_value=None)
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/btrfs")
     @patch.object(telemetry_agent, "read", return_value="/dev/nvme0n1p2 / btrfs rw 0 0\n")
     @patch.object(telemetry_agent.subprocess, "run")
-    def test_nonzero_counters_surface_as_errors(self, run, _read, _which):
+    def test_nonzero_counters_surface_as_errors(self, run, _read, _which, _journal):
         run.return_value = Completed(self.STATS_OUTPUT, 0)
 
         results = telemetry_agent.btrfs_device_stats()
 
         self.assertEqual(results, [
-            {"mount": "/", "status": "errors", "errors": self.SUMMED, "total_errors": 8},
+            {"mount": "/", "status": "errors", "errors": self.SUMMED, "total_errors": 8, "last_error_at": None},
         ])
         self.assertEqual(run.call_args.args[0], ["/usr/bin/btrfs", "device", "stats", "/"])
 
+    @patch.object(telemetry_agent, "_btrfs_last_journal_error_at", return_value=None)
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/btrfs")
     @patch.object(telemetry_agent, "read", return_value="/dev/sda1 /mnt/pool btrfs rw 0 0\n")
     @patch.object(telemetry_agent.subprocess, "run")
-    def test_zero_counters_report_ok(self, run, _read, _which):
+    def test_zero_counters_report_ok(self, run, _read, _which, _journal):
         run.return_value = Completed("[/dev/sda1].corruption_errs:  0\n[/dev/sda1].read_io_errs:  0\n", 0)
 
         self.assertEqual(telemetry_agent.btrfs_device_stats(), [
             {"mount": "/mnt/pool", "status": "ok", "errors": {
                 "corruption_errs": 0, "read_io_errs": 0, "write_io_errs": 0,
-                "flush_io_errs": 0, "generation_errs": 0}, "total_errors": 0},
+                "flush_io_errs": 0, "generation_errs": 0}, "total_errors": 0, "last_error_at": None},
         ])
 
+    @patch.object(telemetry_agent, "_btrfs_last_journal_error_at", return_value=None)
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/btrfs")
     @patch.object(telemetry_agent, "read", return_value="/dev/sda1 /mnt/pool btrfs rw 0 0\n")
     @patch.object(telemetry_agent.subprocess, "run")
-    def test_failures_report_unavailable_not_ok(self, run, _read, _which):
+    def test_failures_report_unavailable_not_ok(self, run, _read, _which, _journal):
         for failure in (Completed("ERROR: cannot access mount", 1), Completed("", 0)):
             with self.subTest(failure="returncode"):
                 run.return_value = failure
                 self.assertEqual(telemetry_agent.btrfs_device_stats(), [
-                    {"mount": "/mnt/pool", "status": "unavailable", "errors": None, "total_errors": None},
+                    {"mount": "/mnt/pool", "status": "unavailable", "errors": None, "total_errors": None, "last_error_at": None},
                 ])
         for failure in (subprocess.TimeoutExpired(["btrfs"], 3), OSError("private transport failure")):
             with self.subTest(failure=type(failure).__name__):
                 run.side_effect = failure
                 self.assertEqual(telemetry_agent.btrfs_device_stats(), [
-                    {"mount": "/mnt/pool", "status": "unavailable", "errors": None, "total_errors": None},
+                    {"mount": "/mnt/pool", "status": "unavailable", "errors": None, "total_errors": None, "last_error_at": None},
                 ])
                 self.assertEqual(run.call_args.kwargs.get("timeout"), 3)
 
@@ -391,12 +412,42 @@ class BtrfsDeviceStatsTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertEqual(telemetry_agent.resolve_disk_thresholds(*bad), (80.0, 90.0))
 
+    @patch.object(telemetry_agent, "_btrfs_last_journal_error_at", return_value=None)
     @patch.object(telemetry_agent.shutil, "which", return_value=None)
     @patch.object(telemetry_agent, "read", return_value="/dev/sda1 / btrfs rw 0 0\n")
-    def test_missing_btrfs_binary_is_visibly_unavailable(self, _read, _which):
+    def test_missing_btrfs_binary_is_visibly_unavailable(self, _read, _which, _journal):
         self.assertEqual(telemetry_agent.btrfs_device_stats(), [
-            {"mount": "/", "status": "unavailable", "errors": None, "total_errors": None},
+            {"mount": "/", "status": "unavailable", "errors": None, "total_errors": None, "last_error_at": None},
         ])
+
+    @patch.object(telemetry_agent, "_btrfs_last_journal_error_at", return_value=None)
+    def test_last_error_at_tracks_counter_increase_and_clears_on_reset(self, _journal):
+        base = {"write_io_errs": 0, "read_io_errs": 0, "flush_io_errs": 0,
+                "corruption_errs": 5, "generation_errs": 0}
+        # First observation of pre-existing errors does not fabricate a timestamp.
+        self.assertIsNone(telemetry_agent._track_btrfs_error_time("/", base, 5, now_iso="2026-12-07T05:00:00+00:00"))
+        # Climbing counter records the detection timestamp and persists it.
+        climbed = {**base, "corruption_errs": 6}
+        self.assertEqual(
+            telemetry_agent._track_btrfs_error_time("/", climbed, 6, now_iso="2026-12-07T05:10:00+00:00"),
+            "2026-12-07T05:10:00+00:00",
+        )
+        # Reloading from disk preserves the recorded timestamp while counters stay steady.
+        telemetry_agent._BTRFS_STATE = None
+        self.assertEqual(
+            telemetry_agent._track_btrfs_error_time("/", climbed, 6, now_iso="2026-12-07T05:20:00+00:00"),
+            "2026-12-07T05:10:00+00:00",
+        )
+        # Resetting counters to zero clears last_error_at.
+        clean = {**base, "corruption_errs": 0}
+        self.assertIsNone(telemetry_agent._track_btrfs_error_time("/", clean, 0, now_iso="2026-12-07T05:30:00+00:00"))
+
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/journalctl")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_last_error_at_reads_journalctl_timestamp(self, run, _which):
+        run.return_value = Completed('{"__REALTIME_TIMESTAMP": "1765000000000000"}\n', 0)
+        ts = telemetry_agent._btrfs_last_journal_error_at()
+        self.assertEqual(ts, "2025-12-06T05:46:40+00:00")
 
 
 class ProcParsingTests(unittest.TestCase):

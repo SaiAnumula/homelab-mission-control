@@ -158,6 +158,9 @@ def validate_stats(stats):
             if total is not None and (isinstance(total, bool) or not isinstance(total, (int, float))
                                       or not math.isfinite(total)):
                 raise ValueError("Invalid telemetry: btrfs.total_errors must be a finite number or null")
+            last_error_at = item.get("last_error_at")
+            if last_error_at is not None and not isinstance(last_error_at, str):
+                raise ValueError("Invalid telemetry: btrfs.last_error_at must be a string or null")
     return {key: stats[key] for key in TELEMETRY_FIELDS if key in stats}
 
 

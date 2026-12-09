@@ -48,6 +48,10 @@ DISK_WARNING_PCT, DISK_CRITICAL_PCT = resolve_disk_thresholds(
 _PREV_IO_SAMPLE = None  # (timestamp, rx_bytes, tx_bytes, read_bytes, write_bytes)
 _PREV_CPU_SAMPLE = None  # (timestamp, total_jiffies, idle_jiffies)
 _HEALTH_CACHE = {}  # device path -> (checked_at, status)
+BTRFS_JOURNAL_INTERVAL_SECONDS = float(os.environ.get("MISSION_CONTROL_BTRFS_JOURNAL_INTERVAL", "60"))
+_BTRFS_STATE_LOCK = threading.Lock()
+_BTRFS_STATE = None  # mount -> {"errors": {...}, "last_error_at": str | None}
+_BTRFS_JOURNAL_CACHE = None  # (checked_at_monotonic, iso_timestamp_or_none)
 
 
 def read(path, default=""):
@@ -446,6 +450,116 @@ def docker_containers():
 
 
 BTRFS_ERROR_KEYS = ("corruption_errs", "read_io_errs", "write_io_errs", "flush_io_errs", "generation_errs")
+BTRFS_JOURNAL_PATTERN = r"btrfs.*(csum|corrupt|i/o error|read error|write error|flush error|generation|dev.*err)"
+
+
+def _btrfs_state_path():
+    override = os.environ.get("MISSION_CONTROL_BTRFS_STATE_FILE", "").strip()
+    if override:
+        return Path(override)
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+    return cache_home / "mission-control" / "btrfs-state.json"
+
+
+def _load_btrfs_state():
+    global _BTRFS_STATE
+    if _BTRFS_STATE is not None:
+        return _BTRFS_STATE
+    state = {}
+    try:
+        raw = json.loads(_btrfs_state_path().read_text())
+        if isinstance(raw, dict):
+            state = raw
+    except (OSError, json.JSONDecodeError, ValueError):
+        pass
+    _BTRFS_STATE = state
+    return _BTRFS_STATE
+
+
+def _save_btrfs_state(state):
+    path = _btrfs_state_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _btrfs_last_journal_error_at():
+    """Return the ISO-8601 UTC timestamp of the newest Btrfs error in journalctl, or None."""
+    global _BTRFS_JOURNAL_CACHE
+    now = time.monotonic()
+    if _BTRFS_JOURNAL_CACHE is not None and now - _BTRFS_JOURNAL_CACHE[0] < BTRFS_JOURNAL_INTERVAL_SECONDS:
+        return _BTRFS_JOURNAL_CACHE[1]
+    binary = shutil.which("journalctl")
+    timestamp = None
+    if binary:
+        try:
+            result = subprocess.run(
+                [
+                    binary, "-k", "--no-pager", "--case-sensitive=false",
+                    "-g", BTRFS_JOURNAL_PATTERN, "-n", "1", "--output=json",
+                ],
+                capture_output=True, text=True, timeout=2,
+            )
+            if result.returncode == 0:
+                lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+                if lines:
+                    entry = json.loads(lines[-1])
+                    raw_us = entry.get("__REALTIME_TIMESTAMP") if isinstance(entry, dict) else None
+                    if raw_us is not None and str(raw_us).isdigit():
+                        timestamp = datetime.fromtimestamp(
+                            int(raw_us) / 1_000_000, tz=timezone.utc,
+                        ).isoformat()
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError, OverflowError):
+            timestamp = None
+    _BTRFS_JOURNAL_CACHE = (now, timestamp)
+    return timestamp
+
+
+def _iso_to_epoch(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _track_btrfs_error_time(mount, errors, total, now_iso=None):
+    """Track when a Btrfs mount's error counters last climbed or logged an error."""
+    with _BTRFS_STATE_LOCK:
+        state = _load_btrfs_state()
+        prev = state.get(mount) if isinstance(state.get(mount), dict) else None
+        if errors is None:
+            return prev.get("last_error_at") if prev else None
+        if total == 0:
+            next_entry = {"errors": dict(errors), "last_error_at": None}
+            if prev != next_entry:
+                state[mount] = next_entry
+                _save_btrfs_state(state)
+            return None
+
+        last_error_at = prev.get("last_error_at") if prev else None
+        prev_errors = prev.get("errors") if prev else None
+        if isinstance(prev_errors, dict) and any(
+            errors.get(key, 0) > prev_errors.get(key, 0) for key in BTRFS_ERROR_KEYS
+        ):
+            last_error_at = now_iso or datetime.now(timezone.utc).isoformat()
+
+        journal_ts = _btrfs_last_journal_error_at()
+        journal_epoch = _iso_to_epoch(journal_ts)
+        last_epoch = _iso_to_epoch(last_error_at)
+        if journal_epoch is not None and (last_epoch is None or journal_epoch > last_epoch):
+            last_error_at = journal_ts
+
+        next_entry = {"errors": dict(errors), "last_error_at": last_error_at}
+        if prev != next_entry:
+            state[mount] = next_entry
+            _save_btrfs_state(state)
+        return last_error_at
 
 
 def _unescape_mount(path):
@@ -519,11 +633,13 @@ def btrfs_device_stats():
     results = []
     for mount, errors in zip(mounts, probes):
         total = None if errors is None else sum(errors.values())
+        last_error_at = _track_btrfs_error_time(mount, errors, total)
         results.append({
             "mount": mount,
             "status": "unavailable" if total is None else ("errors" if total else "ok"),
             "errors": errors,
             "total_errors": total,
+            "last_error_at": last_error_at,
         })
     return results
 
