@@ -24,11 +24,13 @@ machine must remain unchanged; report its existing health limitations.
    configured service owner and existing SSH host identity without disabling
    host-key checking or changing access policy.
 2. Derive application directories and ports from those units, rather than
-   assuming the example defaults. The supported layout is
-   `~/.local/share/mission-control-dashboard/{dashboard_server.py,dist,devices.json}`
-   and `~/.local/share/mission-control/telemetry_agent.py`. An external device
-   configuration selected by `MISSION_CONTROL_DEVICES` must also be inventoried
-   and protected.
+   assuming the example defaults. Every agent host has
+   `~/.local/share/mission-control/telemetry_agent.py`. Only the host that runs
+   the dashboard also has
+   `~/.local/share/mission-control-dashboard/{dashboard_server.py,dist,devices.json}`.
+   On an agent-only machine that directory should not exist, and a leftover copy
+   there is not a deployment target. An external device configuration selected
+   by `MISSION_CONTROL_DEVICES` must also be inventoried and protected.
 3. Hash the actual Python files and all frontend files. Compare them with the
    candidate source and a fresh `npm run check` build. Fetch the running HTML
    and referenced assets over HTTP and compare their hashes too. A
