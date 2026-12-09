@@ -73,7 +73,10 @@ test('btrfs device errors degrade the node dashboard exactly like the python one
   assert.equal(publicDevice(device, { ...base, btrfs: null }).btrfs, undefined)
   assert.deepEqual(publicDevice(device, { ...base, btrfs: [{ mount: '/', status: 'errors', errors: corrupt, total_errors: 5 }] }).btrfs,
     [{ mount: '/', status: 'errors', errors: corrupt, total_errors: 5 }])
-  for (const invalid of [{}, [null], [{ mount: 1, status: 'errors' }], [{ mount: '/', status: 'errors', errors: { corruption_errs: '5' } }], [{ mount: '/', status: 'errors', total_errors: '5' }]]) {
+  assert.deepEqual(
+    publicDevice(device, { ...base, btrfs: [{ mount: '/', status: 'errors', errors: corrupt, total_errors: 5, last_error_at: '2026-12-07T05:10:00+00:00' }] }).btrfs,
+    [{ mount: '/', status: 'errors', errors: corrupt, total_errors: 5, last_error_at: '2026-12-07T05:10:00+00:00' }])
+  for (const invalid of [{}, [null], [{ mount: 1, status: 'errors' }], [{ mount: '/', status: 'errors', errors: { corruption_errs: '5' } }], [{ mount: '/', status: 'errors', total_errors: '5' }], [{ mount: '/', status: 'errors', last_error_at: 123 }]]) {
     assert.throws(() => publicDevice(device, { ...base, btrfs: invalid }), undefined, JSON.stringify(invalid))
   }
 })

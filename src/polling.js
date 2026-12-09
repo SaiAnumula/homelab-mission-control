@@ -39,6 +39,7 @@ export function validateTelemetry(data) {
     if (device.btrfs != null) {
       if (!Array.isArray(device.btrfs) || device.btrfs.some(item => !item || typeof item !== 'object' || Array.isArray(item)
         || typeof item.mount !== 'string' || typeof item.status !== 'string'
+        || (item.last_error_at != null && typeof item.last_error_at !== 'string')
         || (item.errors != null && (typeof item.errors !== 'object' || Array.isArray(item.errors) || Object.values(item.errors).some(value => value !== null && typeof value !== 'number'))))) throw new Error('Invalid telemetry response')
     }
   }

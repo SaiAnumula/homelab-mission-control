@@ -56,7 +56,14 @@ export function publicDevice(device, stats, checkedAt) {
       if (typeof item.mount !== 'string' || typeof item.status !== 'string') throw new Error('Invalid telemetry item')
       if (item.errors != null && (!object(item.errors) || Object.values(item.errors).some(value => typeof value !== 'number' || !Number.isFinite(value)))) throw new Error('Invalid telemetry item')
       if (item.total_errors != null && (typeof item.total_errors !== 'number' || !Number.isFinite(item.total_errors))) throw new Error('Invalid telemetry item')
-      return { mount: item.mount, status: item.status, errors: item.errors ?? null, total_errors: item.total_errors ?? null }
+      if (item.last_error_at != null && typeof item.last_error_at !== 'string') throw new Error('Invalid telemetry item')
+      return {
+        mount: item.mount,
+        status: item.status,
+        errors: item.errors ?? null,
+        total_errors: item.total_errors ?? null,
+        ...(item.last_error_at !== undefined ? { last_error_at: item.last_error_at } : {}),
+      }
     })
   }
   // Trusted configuration wins; endpoint and credentials never reach the client.
