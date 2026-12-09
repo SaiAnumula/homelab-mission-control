@@ -64,25 +64,82 @@ function DriveDetails({ drives = [], fallback }) {
   </details>
 }
 
+function formatDetectedTime(iso) {
+  if (!iso) return 'Prior to current logs'
+  const parsed = Date.parse(iso)
+  if (!Number.isFinite(parsed)) return 'Prior to current logs'
+  return new Date(parsed).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
 function BtrfsDetails({ mounts }) {
+  const [open, setOpen] = useState(false)
   // Only mounts worth attention render: climbing device errors, or a
   // collector that cannot read a Btrfs filesystem it knows is there.
   const notable = (mounts || []).filter(mount => mount.status !== 'ok')
   if (!notable.length) return null
-  return <div className="containers">
-    <div className="section-title">
-      <span><HardDrive size={14}/> BTRFS</span>
-      <small>{notable.some(mount => mount.status === 'errors') ? 'DEVICE ERRORS' : 'STATS UNAVAILABLE'}</small>
+  const hasErrors = notable.some(mount => mount.status === 'errors')
+  const totalErrors = notable.reduce((sum, mount) => sum + (Number.isFinite(mount.total_errors) ? mount.total_errors : 0), 0)
+  const latestIso = notable
+    .map(mount => mount.last_error_at)
+    .filter(iso => typeof iso === 'string' && Number.isFinite(Date.parse(iso)))
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null
+  const mountSummary = notable.map(mount => mount.mount).join(', ')
+  const summarySubtitle = hasErrors
+    ? `${mountSummary} · Last detected: ${formatDetectedTime(latestIso)}`
+    : `${mountSummary} · device stats unavailable`
+  const summaryTitle = latestIso
+    ? new Date(latestIso).toLocaleString()
+    : 'No matching kernel error in current logs (cumulative counter)'
+  return <details
+    className="drive-panel btrfs-panel"
+    open={open}
+    onToggle={event => setOpen(event.currentTarget.open)}
+  >
+    <summary>
+      <span className="drive-label">BTRFS{notable.length > 1 ? ` · ${notable.length} MOUNTS` : ''}</span>
+      <div className="drive-row btrfs-row primary">
+        <div className="drive-name">
+          <HardDrive size={14} />
+          <span>
+            <b>{hasErrors ? 'Filesystem Errors' : 'Stats Unavailable'}</b>
+            <small title={hasErrors ? summaryTitle : undefined}>{summarySubtitle}</small>
+          </span>
+        </div>
+        <em>{hasErrors ? `${totalErrors} ${totalErrors === 1 ? 'ERROR' : 'ERRORS'}` : 'N/A'}</em>
+        <i className={`health ${hasErrors ? 'failing' : 'unavailable'}`}>{hasErrors ? 'DEVICE ERRORS' : 'STATS N/A'}</i>
+      </div>
+      <ChevronDown className="drive-chevron" size={16} />
+    </summary>
+    <div className="drive-list">
+      {notable.map(mount => {
+        const errorText = mount.status === 'errors'
+          ? Object.entries(mount.errors || {}).filter(([, value]) => value > 0)
+            .map(([key, value]) => `${key.replace(/_errs$/, '').toUpperCase()} ${value}`).join(' · ') || 'ERRORS'
+          : 'device stats unavailable'
+        const detectedFull = mount.last_error_at && Number.isFinite(Date.parse(mount.last_error_at))
+          ? new Date(mount.last_error_at).toLocaleString()
+          : 'No matching kernel error in current logs (cumulative counter)'
+        return <div className="drive-row btrfs-row" key={mount.mount}>
+          <div className="drive-name">
+            <HardDrive size={14} />
+            <span>
+              <b><TooltipText>{mount.mount}</TooltipText></b>
+              <small title={mount.status === 'errors' ? detectedFull : undefined}>
+                {mount.status === 'errors' ? `Last detected: ${formatDetectedTime(mount.last_error_at)}` : 'Collector could not read stats'}
+              </small>
+            </span>
+          </div>
+          <em>{errorText}</em>
+          <i className={`health ${mount.status === 'errors' ? 'failing' : 'unavailable'}`}>{mount.status === 'errors' ? 'ERRORS' : 'N/A'}</i>
+        </div>
+      })}
     </div>
-    {notable.map(mount => <div className="container-row" key={mount.mount}>
-      <span className={`pulse ${mount.status === 'errors' ? 'unhealthy' : 'nocheck'}`} />
-      <b><TooltipText>{mount.mount}</TooltipText></b>
-      <em>{mount.status === 'errors'
-        ? Object.entries(mount.errors || {}).filter(([, value]) => value > 0)
-          .map(([key, value]) => `${key.replace(/_errs$/, '').toUpperCase()} ${value}`).join(' · ') || 'ERRORS'
-        : 'device stats unavailable'}</em>
-    </div>)}
-  </div>
+  </details>
 }
 
 function DeviceCard({ device, index, stale }) {

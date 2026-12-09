@@ -490,8 +490,10 @@ button:disabled {
 }
 
 .drive-label {
+  display: block;
   margin-bottom: 5px;
   font-size: 7px;
+  line-height: 1.2;
   letter-spacing: .13em;
   color: var(--text-dim);
 }
@@ -592,17 +594,22 @@ button:disabled {
   position: absolute;
   right: 2px;
   top: 50%;
+  transform: translateY(-50%);
   color: var(--cyan);
   transition: transform .2s;
 }
 
 .drive-panel[open] .drive-chevron {
-  transform: rotate(180deg);
+  transform: translateY(-50%) rotate(180deg);
 }
 
 .drive-list {
   margin-top: 7px;
   border-top: 1px solid var(--border);
+}
+
+.drive-row.btrfs-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
 .meters {
@@ -843,7 +850,8 @@ footer span:last-child {
     grid-column: 1 / -1;
   }
 
-  .drive-row {
+  .drive-row,
+  .drive-row.btrfs-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
