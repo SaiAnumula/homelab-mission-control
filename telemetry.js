@@ -112,7 +112,7 @@ const { warning: _diskWarn, critical: _diskCrit } = resolveDiskThresholds(
 export const DISK_WARNING_PCT = _diskWarn
 export const DISK_CRITICAL_PCT = _diskCrit
 export function driveUsageStatus(drive) {
-  if (['warning', 'critical'].includes(drive?.usage_status)) return drive.usage_status
+  if (['ok', 'warning', 'critical'].includes(drive?.usage_status)) return drive.usage_status
   const usage = drive?.usage
   if (usage != null && !Number.isNaN(Number(usage)) && Number(usage) >= DISK_CRITICAL_PCT) return 'critical'
   if (usage != null && !Number.isNaN(Number(usage)) && Number(usage) >= DISK_WARNING_PCT) return 'warning'

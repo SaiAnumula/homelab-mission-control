@@ -52,10 +52,11 @@ test('status distinguishes down, degraded, stale and fresh up', () => {
 test('disk pressure thresholds degrade the card regardless of agent version', () => {
   const fixture = { online: true, checkedAt: new Date(100000).toISOString() }
   // Newer agents send usage_status; older agents only the rounded usage number.
-  for (const drive of [{ usage_status: 'warning' }, { usage_status: 'critical' }, { usage: 80 }, { usage: 90 }, { usage_status: 'ok', usage: 91 }]) {
+  for (const drive of [{ usage_status: 'warning' }, { usage_status: 'critical' }, { usage: 80 }, { usage: 90 }, { usage_status: 'critical', usage: 40 }]) {
     assert.equal(deviceStatus({ ...fixture, drives: [drive] }, false, 100001), 'degraded', JSON.stringify(drive))
   }
-  for (const drive of [{ usage_status: 'ok' }, { usage: 76 }, { usage: null }, { usage_status: null }, {}]) {
+  // An agent with custom ceilings has already classified the drive; 91% can be ok.
+  for (const drive of [{ usage_status: 'ok' }, { usage_status: 'ok', usage: 91 }, { usage: 76 }, { usage: null }, { usage_status: null }, {}]) {
     assert.equal(deviceStatus({ ...fixture, drives: [drive] }, false, 100001), 'up', JSON.stringify(drive))
   }
   assert.equal(driveUsageStatus({ usage_status: 'critical' }), 'critical')

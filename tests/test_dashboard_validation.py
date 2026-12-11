@@ -153,7 +153,9 @@ class TelemetryValidationTests(unittest.TestCase):
                       {"drives": [{"usage": 80}]}):
             with self.subTest(extra=extra):
                 self.assertEqual(self.fetch({"online": True, **extra})["status"], "degraded")
+        # An agent with custom ceilings has already classified the drive; 91% can be ok.
         for extra in ({"drives": [{"usage_status": "ok", "usage": 76}]},
+                      {"drives": [{"usage_status": "ok", "usage": 91}]},
                       {"drives": [{"usage": 76}]},
                       {"drives": [{"usage": None}]},
                       {"drives": [{"usage_status": None}]},

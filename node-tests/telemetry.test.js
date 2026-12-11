@@ -88,7 +88,8 @@ test('disk pressure thresholds degrade the node dashboard like the python one', 
   for (const drive of [{ usage_status: 'warning' }, { usage_status: 'critical' }, { usage: 80 }, { usage: 90 }]) {
     assert.equal(publicDevice(device, { ...base, drives: [drive] }).status, 'degraded', JSON.stringify(drive))
   }
-  for (const drive of [{ usage_status: 'ok', usage: 76 }, { usage: 76 }, { usage: null }, {}]) {
+  // An agent with custom ceilings has already classified the drive; 91% can be ok.
+  for (const drive of [{ usage_status: 'ok', usage: 76 }, { usage_status: 'ok', usage: 91 }, { usage: 76 }, { usage: null }, {}]) {
     assert.equal(publicDevice(device, { ...base, drives: [drive] }).status, 'up', JSON.stringify(drive))
   }
   const healthy = publicDevice(device, { ...base, drives: [{ usage_status: 'ok', usage: 76 }] })

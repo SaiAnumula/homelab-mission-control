@@ -171,7 +171,7 @@ def drive_usage_status(drive):
     the rounded ``usage`` percent still get the same threshold semantics.
     """
     status = drive.get("usage_status")
-    if status in ("warning", "critical"):
+    if status in ("ok", "warning", "critical"):
         return status
     usage = drive.get("usage")
     if isinstance(usage, (int, float)) and not isinstance(usage, bool):

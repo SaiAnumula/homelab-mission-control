@@ -92,6 +92,27 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(drives[1]["mount"], "/mnt/data")
         self.assertEqual(drives[0]["usage_status"], "ok")
 
+    @patch.object(telemetry_agent, "drive_health", return_value="healthy")
+    @patch.object(telemetry_agent.shutil, "disk_usage")
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_fullest_partition_on_a_disk_sets_its_usage(self, run, _which, usage, _health):
+        run.return_value = Completed(json.dumps({"blockdevices": [
+            {"name": "/dev/sda", "type": "disk", "size": 128_000_000_000, "model": "Boot SSD", "mountpoints": [],
+             "children": [{"name": "/dev/sda2", "type": "part", "size": 32_000_000_000, "mountpoints": ["/"]},
+                          {"name": "/dev/sda3", "type": "part", "size": 96_000_000_000, "mountpoints": ["/home"]}]},
+        ]}), 0)
+        usage.side_effect = lambda mount: {
+            "/": Usage(32_000_000_000, 8_000_000_000, 24_000_000_000),
+            "/home": Usage(96_000_000_000, 93_000_000_000, 3_000_000_000),
+        }[mount]
+
+        drive = telemetry_agent.storage_details()[0]
+
+        self.assertTrue(drive["primary"])
+        self.assertEqual((drive["mount"], drive["usage"], drive["usage_status"]), ("/home", 97, "critical"))
+        self.assertEqual(drive["used_bytes"], 93_000_000_000)
+
     @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100_000_000_000, 90_000_000_000, 10_000_000_000))
     @patch.object(telemetry_agent.shutil, "which", return_value=None)
     def test_lsblk_fallback_drive_still_carries_usage_status(self, _which, _usage):
@@ -116,8 +137,11 @@ class DriveHealthTests(unittest.TestCase):
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/sbin/smartctl")
     @patch.object(telemetry_agent.subprocess, "run")
     def test_disk_failure_exit_flag_still_reports_failing(self, run, _which):
-        run.return_value = Completed(json.dumps({"smart_status": {"passed": False}}), 8)
-        self.assertEqual(telemetry_agent.drive_health("/dev/sda"), "failing")
+        # smartctl can set command-error bits alongside the failing-disk bit.
+        for code in (8, 8 | 2, 8 | 4, 8 | 4 | 1):
+            with self.subTest(code=code):
+                run.return_value = Completed(json.dumps({"smart_status": {"passed": False}}), code)
+                self.assertEqual(telemetry_agent.drive_health("/dev/sda"), "failing")
 
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/sbin/smartctl")
     @patch.object(telemetry_agent.subprocess, "run")

@@ -260,12 +260,16 @@ def drive_health(path):
         raise RuntimeError(f"SMART health check returned invalid data for {path}") from error
     if result.returncode == SMART_STANDBY_EXIT:
         return "standby"
-    if result.returncode & 7 or not isinstance(payload, dict):
+    if not isinstance(payload, dict):
         return "unavailable"
     passed = payload.get("smart_status", {}).get("passed")
-    critical = payload.get("nvme_smart_health_information_log", {}).get("critical_warning")
+    # smartctl ORs its failure bit (8) with command-error bits (1, 2, 4), so a
+    # dying disk must be recognized before those bits mean "unavailable".
     if passed is False:
         return "failing"
+    if result.returncode & 7:
+        return "unavailable"
+    critical = payload.get("nvme_smart_health_information_log", {}).get("critical_warning")
     if isinstance(critical, int) and not isinstance(critical, bool) and critical:
         return "warning"
     if passed is True or (type(critical) is int and critical == 0):
@@ -375,13 +379,15 @@ def storage_details():
     drives = []
     for candidate in candidate_drives:
         used = usage = None
-        if candidate["mount"]:
+        # Every partition counts: a full /home must not hide behind a roomy /.
+        for mount in candidate["mountpoints"]:
             try:
-                totals = shutil.disk_usage(candidate["mount"])
-                used = totals.used
-                usage = round(100 * totals.used / totals.total) if totals.total else 0
+                totals = shutil.disk_usage(mount)
             except OSError:
-                pass
+                continue
+            mount_usage = round(100 * totals.used / totals.total) if totals.total else 0
+            if usage is None or mount_usage > usage:
+                used, usage, candidate["mount"] = totals.used, mount_usage, mount
         candidate["used_bytes"] = used
         candidate["usage"] = usage
         candidate["usage_status"] = disk_usage_status(usage)

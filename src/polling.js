@@ -9,7 +9,7 @@ export const DISK_CRITICAL_PCT = 90
  * derived from their rounded usage percent; unknown usage stays null.
  */
 export function driveUsageStatus(drive) {
-  if (['warning', 'critical'].includes(drive?.usage_status)) return drive.usage_status
+  if (['ok', 'warning', 'critical'].includes(drive?.usage_status)) return drive.usage_status
   const usage = drive?.usage
   if (Number.isFinite(usage)) {
     if (usage >= DISK_CRITICAL_PCT) return 'critical'
