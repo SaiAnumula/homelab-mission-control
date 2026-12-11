@@ -232,6 +232,27 @@ class MonitorTests(unittest.TestCase):
         finally:
             self.monitor.close()
 
+    def test_loader_starts_checks_at_boot_and_keeps_list_on_bad_config(self):
+        other = {**DEVICE, "id": "nas"}
+        load = Mock(side_effect=[[DEVICE], dashboard.ConfigurationError("bad JSON"), [DEVICE, other]])
+        monitor = dashboard.DeviceMonitor(fetch=self.fetch, health=self.health, now=lambda: self.clock, load=load)
+        pool = monitor._pool = ManualPool()
+        monitor.reload_due()
+        monitor.run_due()
+        pool.finish()
+        self.fetch.assert_called_once()
+        self.clock = 29.9
+        monitor.reload_due()
+        self.assertEqual(load.call_count, 1)
+        self.clock = 30
+        with self.assertLogs(dashboard.LOGGER, "WARNING"):
+            monitor.reload_due()
+        self.assertEqual(list(monitor._entries), ["pc"])
+        self.clock = 60
+        monitor.reload_due()
+        self.assertEqual(list(monitor._entries), ["pc", "nas"])
+        self.assertEqual(monitor._entries["pc"]["last_good"]["usage"], {"cpu": 7})
+
     def test_removed_devices_stop_scheduling_and_empty_configuration_works(self):
         self.assertEqual(self.monitor.get([])["devices"], [])
         self.check(0)

@@ -154,6 +154,7 @@ async function getDevices() {
 
 const cachedLocalStats = createCachedCollector(localStats)
 const deviceMonitor = createDeviceMonitor({
+  load: getDevices,
   collect: async (device, index) => {
     if (device.endpoint === 'local') return cachedLocalStats()
     if (device.endpoint === 'demo') return demoStats(device, index)

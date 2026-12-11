@@ -212,12 +212,14 @@ const FAST_RETRY_MS = 1000
 const FAST_RETRY_WINDOW_MS = 10000
 const SLOW_RETRY_MS = 15000
 const DOWN_AFTER_MS = 10000
+// Picks up devices.json edits without a restart; browser reads also resync.
+const DEVICE_RELOAD_MS = 30000
 
-export function createDeviceMonitor({ collect, health, now = () => performance.now(), stamp = () => new Date().toISOString(), maxWorkers = 8, schedule = setInterval, cancel = clearInterval }) {
+export function createDeviceMonitor({ collect, health, load, now = () => performance.now(), stamp = () => new Date().toISOString(), maxWorkers = 8, schedule = setInterval, cancel = clearInterval }) {
   /** @typedef {{device: any, index: number, lastGood: ReturnType<typeof publicDevice> | null, failedSince: number | null, recoveringSince: number | null, recovering: boolean, pending: boolean, due: number, checkedAt?: string, error?: string}} Entry */
   /** @type {Map<string, Entry>} */
   let entries = new Map()
-  let active = 0, timer
+  let active = 0, timer, loadedAt = -Infinity, loading
   /** @param {Entry} entry */
   const isDown = entry => entry.failedSince !== null && now() - entry.failedSince >= DOWN_AFTER_MS
   /** @param {Entry} entry */
@@ -274,18 +276,31 @@ export function createDeviceMonitor({ collect, health, now = () => performance.n
     })
     return Promise.all(jobs)
   }
+  /** @param {any[]} devices */
+  const sync = devices => {
+    validateDevices(devices)
+    const next = new Map()
+    for (const [index, device] of devices.entries()) {
+      let entry = entries.get(device.id)
+      if (!entry || entry.device.endpoint !== device.endpoint) entry = { device: { ...device }, index, lastGood: null, failedSince: null, recoveringSince: null, recovering: false, pending: false, due: 0, checkedAt: undefined, error: 'Waiting for first telemetry check' }
+      entry.device = { ...device }
+      entry.index = index
+      next.set(device.id, entry)
+    }
+    entries = next
+  }
+  // Loading on a timer means checks run before any browser asks for devices.
+  const reloadDue = () => {
+    if (!load || loading || now() - loadedAt < DEVICE_RELOAD_MS) return loading
+    loadedAt = now()
+    loading = (async () => {
+      try { sync(await load()) } catch { /* A broken configuration keeps the current list; /api/devices reports the error. */ }
+    })().finally(() => { loading = undefined })
+    return loading
+  }
   return {
     get(devices) {
-      validateDevices(devices)
-      const next = new Map()
-      for (const [index, device] of devices.entries()) {
-        let entry = entries.get(device.id)
-        if (!entry || entry.device.endpoint !== device.endpoint) entry = { device: { ...device }, index, lastGood: null, failedSince: null, recoveringSince: null, recovering: false, pending: false, due: 0, checkedAt: undefined, error: 'Waiting for first telemetry check' }
-        entry.device = { ...device }
-        entry.index = index
-        next.set(device.id, entry)
-      }
-      entries = next
+      sync(devices)
       const results = [...entries.values()].map(entry => {
         /** @type {Record<string, any>} */
         const result = { online: false, specs: {}, usage: {}, ...entry.lastGood, ...fields(entry.device, ['id', 'name', 'label', 'type', 'accent']), checkedAt: entry.checkedAt }
@@ -300,7 +315,8 @@ export function createDeviceMonitor({ collect, health, now = () => performance.n
       return { devices: results, updatedAt: stamp() }
     },
     runDue,
-    start() { timer ??= schedule(() => { void runDue() }, 100) },
+    reloadDue,
+    start() { timer ??= schedule(() => { void reloadDue(); void runDue() }, 100) },
     stop() { cancel(timer); timer = undefined },
   }
 }

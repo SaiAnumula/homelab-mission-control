@@ -155,6 +155,25 @@ test('start and stop register and remove one background timer', async () => {
   monitor.stop(); assert.equal(timers.size, 0)
 })
 
+test('a loader starts checks at boot and a bad configuration keeps the current list', async () => {
+  let clock = 0, calls = 0
+  const configs = [[device], new Error('bad JSON'), [device, { ...device, id: 'nas' }]]
+  const monitor = createDeviceMonitor({
+    collect: async () => { calls++; return { online: true, usage: { cpu: 7 } } },
+    health: async () => false,
+    load: async () => { const next = configs.shift(); if (next instanceof Error) throw next; return next },
+    now: () => clock,
+  })
+  await monitor.reloadDue(); await monitor.runDue()
+  assert.equal(calls, 1)
+  clock = 29999; await monitor.reloadDue(); assert.equal(configs.length, 2)
+  // Only pc is checked after the bad reload; the next good reload adds nas.
+  clock = 30000; await monitor.reloadDue(); await monitor.runDue()
+  assert.equal(calls, 2)
+  clock = 60000; await monitor.reloadDue(); await monitor.runDue()
+  assert.equal(calls, 4)
+})
+
 test('collectors receive the configured device index for varied demo metrics', async () => {
   const indices = []
   const monitor = createDeviceMonitor({ collect: async (_device, index) => { indices.push(index); return { online: true } }, health: async () => null })

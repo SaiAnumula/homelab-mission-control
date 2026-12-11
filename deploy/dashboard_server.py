@@ -53,6 +53,8 @@ FAST_RETRY_SECONDS = 1
 FAST_RETRY_WINDOW_SECONDS = 10
 SLOW_RETRY_SECONDS = 15
 DOWN_AFTER_SECONDS = 10
+# Picks up devices.json edits without a restart; browser reads also resync.
+DEVICE_RELOAD_SECONDS = 30
 MAX_RESPONSE_BYTES = 1024 * 1024
 PUBLIC_DEVICE_FIELDS = ("id", "name", "label", "type", "accent")
 TELEMETRY_FIELDS = ("online", "os", "uptime", "specs", "usage", "drives", "containers", "services", "btrfs", "error", "docker_status", "collectedAt")
@@ -286,12 +288,14 @@ def check_health(device):
 
 class DeviceMonitor:
     """Background checks shared by all clients, with one job per device."""
-    def __init__(self, fetch=fetch_device, health=check_health, now=time.monotonic):
+    def __init__(self, fetch=fetch_device, health=check_health, now=time.monotonic, load=None):
         self._lock = threading.Lock()
         self._entries = {}
         self._fetch = fetch
         self._health = health
         self._now = now
+        self._load = load
+        self._loaded_at = None
         self._stop = threading.Event()
         self._thread = None
         self._pool = None
@@ -315,8 +319,23 @@ class DeviceMonitor:
 
     def _run(self):
         while not self._stop.is_set():
+            self.reload_due()
             self.run_due()
             self._stop.wait(0.1)
+
+    def reload_due(self):
+        """Load the device list on a timer so checks run before any browser asks."""
+        if self._load is None or (self._loaded_at is not None
+                                  and self._now() - self._loaded_at < DEVICE_RELOAD_SECONDS):
+            return
+        self._loaded_at = self._now()
+        try:
+            devices = self._load()
+        except ConfigurationError as error:
+            LOGGER.warning("Keeping the current device list: %s", error)
+            return
+        with self._lock:
+            self._sync(devices)
 
     def run_due(self):
         with self._lock:
@@ -394,20 +413,23 @@ class DeviceMonitor:
             # Timing from completion keeps checks behind agent caches of the same TTL.
             entry["due"] = self._now() + self._next_delay(entry)
 
+    def _sync(self, devices):
+        entries = {}
+        for device in devices:
+            entry = self._entries.get(device["id"])
+            if entry is None or entry["device"].get("endpoint") != device.get("endpoint"):
+                entry = {"device": dict(device), "last_good": None, "failed_since": None,
+                         "recovering_since": None, "recovering": False, "pending": False, "due": 0,
+                         "checked_at": None, "error": "Waiting for first telemetry check"}
+            entry["device"] = dict(device)
+            entries[device["id"]] = entry
+        self._entries = entries
+
     def get(self, devices):
         with self._lock:
-            entries = {}
-            for device in devices:
-                entry = self._entries.get(device["id"])
-                if entry is None or entry["device"].get("endpoint") != device.get("endpoint"):
-                    entry = {"device": dict(device), "last_good": None, "failed_since": None,
-                             "recovering_since": None, "recovering": False, "pending": False, "due": 0,
-                             "checked_at": None, "error": "Waiting for first telemetry check"}
-                entry["device"] = dict(device)
-                entries[device["id"]] = entry
-            self._entries = entries
+            self._sync(devices)
             results = []
-            for entry in entries.values():
+            for entry in self._entries.values():
                 result = dict(entry["last_good"] or {
                     **public_device(entry["device"]), "online": False, "specs": {}, "usage": {},
                 })
@@ -423,7 +445,7 @@ class DeviceMonitor:
             return {"devices": results, "updatedAt": datetime.now(timezone.utc).isoformat()}
 
 
-DEVICE_MONITOR = DeviceMonitor()
+DEVICE_MONITOR = DeviceMonitor(load=load_devices)
 
 
 class Handler(SimpleHTTPRequestHandler):
