@@ -28,7 +28,7 @@ export function deviceStatus(device, stale = false, now = Date.now()) {
   return 'up'
 }
 export function validateTelemetry(data) {
-  if (!data || !Array.isArray(data.devices) || data.devices.some(device => !device || typeof device.id !== 'string' || typeof device.name !== 'string' || (device.os != null && typeof device.os !== 'string') || typeof device.online !== 'boolean')) throw new Error('Invalid telemetry response')
+  if (!data || !Array.isArray(data.devices) || data.devices.some(device => !device || typeof device.id !== 'string' || typeof device.name !== 'string' || (device.os != null && typeof device.os !== 'string') || (device.agent_hash != null && typeof device.agent_hash !== 'string') || typeof device.online !== 'boolean')) throw new Error('Invalid telemetry response')
   for (const device of data.devices) {
     for (const key of ['specs', 'usage']) if (device[key] != null && (typeof device[key] !== 'object' || Array.isArray(device[key]) || Object.values(device[key]).some(value => value !== null && !['string', 'number', 'boolean'].includes(typeof value)))) throw new Error('Invalid telemetry response')
     for (const key of ['drives', 'containers', 'services']) {

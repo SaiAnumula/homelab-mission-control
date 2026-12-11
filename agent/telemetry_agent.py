@@ -2,6 +2,7 @@
 """Dependency-free Mission Control telemetry agent for Linux hosts."""
 
 import errno
+import hashlib
 import json
 import math
 import os
@@ -52,6 +53,21 @@ BTRFS_JOURNAL_INTERVAL_SECONDS = float(os.environ.get("MISSION_CONTROL_BTRFS_JOU
 _BTRFS_STATE_LOCK = threading.Lock()
 _BTRFS_STATE = None  # mount -> {"errors": {...}, "last_error_at": str | None}
 _BTRFS_JOURNAL_CACHE = None  # (checked_at_monotonic, iso_timestamp_or_none)
+
+
+def code_hash():
+    """Return the start of this file's SHA-256, read once when the agent starts.
+
+    Hashing at startup reports the code that is running, even if the file on
+    disk is replaced later without a restart.
+    """
+    try:
+        return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+    except OSError:
+        return None
+
+
+AGENT_HASH = code_hash()
 
 
 def read(path, default=""):
@@ -809,6 +825,7 @@ def stats():
     payload = {
         "online": True,
         "collectedAt": datetime.now(timezone.utc).isoformat(),
+        "agent_hash": AGENT_HASH,
         "os": os_release.get("PRETTY_NAME") or platform.platform(),
         "uptime": uptime,
         "specs": {

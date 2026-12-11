@@ -9,8 +9,9 @@ test('configuration errors fail explicitly before collecting', async () => {
   assert.equal(calls, 0)
 })
 test('public response excludes credentials and honors configured identity', () => {
-  const result = publicDevice(device, { online: true, id: 'spoofed', name: 'spoofed', token: 'secret', endpoint: 'secret', usage: { cpu: 5, token: 'secret' } }, 'fixture-time')
+  const result = publicDevice(device, { online: true, id: 'spoofed', name: 'spoofed', token: 'secret', endpoint: 'secret', usage: { cpu: 5, token: 'secret' }, agent_hash: '0123456789ab' }, 'fixture-time')
   assert.equal(result.id, 'fixture'); assert.equal(result.name, 'Fixture')
+  assert.equal(result.agent_hash, '0123456789ab')
   assert.equal(result.token, undefined); assert.equal(result.endpoint, undefined)
   assert.deepEqual(result.usage, { cpu: 5 })
 })
@@ -18,7 +19,7 @@ test('invalid payload and failed probes produce isolated down states without lea
   const result = await collectDevices([device], async () => { throw new Error('secret URL') }, () => 'fixture-time')
   assert.equal(result[0].online, false); assert.equal(result[0].checkedAt, 'fixture-time')
   assert.equal(JSON.stringify(result).includes('secret'), false)
-  for (const stats of [null, { online: true, uptime: NaN }, { online: 'yes' }, { online: true, containers: {} }, { online: true, services: [{ name: 'fixture' }] }, { online: true, specs: { cpu: {} } }, { online: true, usage: { cpu: 'high' } }]) assert.throws(() => publicDevice(device, stats))
+  for (const stats of [null, { online: true, uptime: NaN }, { online: 'yes' }, { online: true, containers: {} }, { online: true, services: [{ name: 'fixture' }] }, { online: true, specs: { cpu: {} } }, { online: true, usage: { cpu: 'high' } }, { online: true, agent_hash: 5 }]) assert.throws(() => publicDevice(device, stats))
 })
 test('concurrent requests share collection and TTL limits repeated probes', async () => {
   let calls = 0, clock = 0, release

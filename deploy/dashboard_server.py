@@ -57,7 +57,7 @@ DOWN_AFTER_SECONDS = 10
 DEVICE_RELOAD_SECONDS = 30
 MAX_RESPONSE_BYTES = 1024 * 1024
 PUBLIC_DEVICE_FIELDS = ("id", "name", "label", "type", "accent")
-TELEMETRY_FIELDS = ("online", "os", "uptime", "specs", "usage", "drives", "containers", "services", "btrfs", "error", "docker_status", "collectedAt")
+TELEMETRY_FIELDS = ("online", "os", "uptime", "specs", "usage", "drives", "containers", "services", "btrfs", "error", "docker_status", "collectedAt", "agent_hash")
 
 
 class ConfigurationError(ValueError):
@@ -118,6 +118,8 @@ def validate_stats(stats):
     for key in ("os", "error", "collectedAt", "docker_status"):
         if key in stats and not isinstance(stats[key], str):
             raise ValueError(f"Invalid telemetry: {key} must be a string")
+    if stats.get("agent_hash") is not None and not isinstance(stats["agent_hash"], str):
+        raise ValueError("Invalid telemetry: agent_hash must be a string or null")
     if "uptime" in stats and (isinstance(stats["uptime"], bool)
                              or not isinstance(stats["uptime"], (float, int))
                              or not math.isfinite(stats["uptime"])):

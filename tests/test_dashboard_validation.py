@@ -53,8 +53,10 @@ class TelemetryValidationTests(unittest.TestCase):
             return dashboard.fetch_device(device or DEVICE)
 
     def test_identity_and_private_config_do_not_leave_backend(self):
-        result = self.fetch({"online": True, "id": "spoofed", "name": "Spoofed", "token": "fixture-secret"},
+        result = self.fetch({"online": True, "id": "spoofed", "name": "Spoofed", "token": "fixture-secret",
+                             "agent_hash": "0123456789ab"},
                             {**DEVICE, "token": "fixture-secret"})
+        self.assertEqual(result["agent_hash"], "0123456789ab")
         self.assertEqual(result["id"], "node")
         self.assertEqual(result["name"], "Fixture Node")
         self.assertNotIn("token", result)
@@ -64,7 +66,8 @@ class TelemetryValidationTests(unittest.TestCase):
 
     def test_invalid_agent_responses_report_down(self):
         for payload in ([], None, {}, {"online": "yes"}, {"online": True, "usage": []},
-                        {"online": True, "services": [None]}, {"online": True, "os": []}):
+                        {"online": True, "services": [None]}, {"online": True, "os": []},
+                        {"online": True, "agent_hash": 5}):
             with self.subTest(payload=payload):
                 result = self.fetch(payload)
                 self.assertFalse(result["online"])

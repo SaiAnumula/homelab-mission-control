@@ -159,7 +159,7 @@ function DeviceCard({ device, index, stale }) {
       <span>{status === 'stale' ? (device.error || 'Telemetry may be outdated') : device.online ? (device.os || 'System unavailable') : 'Host unreachable'}</span>
       <span>{status === 'stale' ? (device.uptime != null ? `LAST UP ${formatUptime(device.uptime)}` : 'CONNECTING') : device.online ? `UP ${formatUptime(device.uptime)}` : 'DISCONNECTED'}</span>
     </div>
-    <div className="last-checked">Last checked: {Number.isFinite(Date.parse(device.checkedAt)) ? new Date(device.checkedAt).toLocaleTimeString() : 'Waiting'}{['stale', 'down'].includes(status) && ' · Values may be outdated'}{device.lastGoodAt && ` · Last telemetry: ${new Date(device.lastGoodAt).toLocaleTimeString()}`}</div>
+    <div className="last-checked">Last checked: {Number.isFinite(Date.parse(device.checkedAt)) ? new Date(device.checkedAt).toLocaleTimeString() : 'Waiting'}{['stale', 'down'].includes(status) && ' · Values may be outdated'}{device.lastGoodAt && ` · Last telemetry: ${new Date(device.lastGoodAt).toLocaleTimeString()}`}{device.agent_hash && ` · Agent ${device.agent_hash}`}</div>
     <div className="spec-grid">
       <div><small>PROCESSOR</small><b><TooltipText>{device.specs?.cpu}</TooltipText></b><em>{device.specs?.cores}</em></div>
       <div><small>MEMORY</small><b>{device.specs?.memory || '—'}</b></div>

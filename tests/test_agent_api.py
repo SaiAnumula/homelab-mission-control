@@ -1,11 +1,13 @@
 from tests import safety  # noqa: F401; deny live I/O in targeted test runs
 
+import hashlib
 import io
 import json
 import threading
 import time
 import unittest
 from contextlib import ExitStack
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from agent import telemetry_agent as agent
@@ -36,6 +38,8 @@ class StatsCompositionTests(unittest.TestCase):
         self.assertEqual(data["usage"]["gpu_vram"], 25)
         self.assertIsNone(data["btrfs"])
         self.assertIn("collectedAt", data)
+        source = Path(agent.__file__).read_bytes()
+        self.assertEqual(data["agent_hash"], hashlib.sha256(source).hexdigest()[:12])
 
     def test_stats_carries_the_btrfs_collector_result(self):
         fixtures = {

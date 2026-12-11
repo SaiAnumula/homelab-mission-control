@@ -32,8 +32,8 @@ export function validateDevices(devices) {
 export function publicDevice(device, stats, checkedAt) {
   if (!object(stats) || typeof stats.online !== 'boolean') throw new Error('Invalid telemetry payload')
   for (const key of ['specs', 'usage']) if (stats[key] !== undefined && !object(stats[key])) throw new Error('Invalid telemetry payload')
-  const result = fields(stats, ['online', 'status', 'demo', 'os', 'uptime', 'collectedAt', 'error', 'docker_status'])
-  for (const key of ['error', 'docker_status']) if (result[key] != null && typeof result[key] !== 'string') throw new Error('Invalid telemetry payload')
+  const result = fields(stats, ['online', 'status', 'demo', 'os', 'uptime', 'collectedAt', 'error', 'docker_status', 'agent_hash'])
+  for (const key of ['error', 'docker_status', 'agent_hash']) if (result[key] != null && typeof result[key] !== 'string') throw new Error('Invalid telemetry payload')
   if (result.uptime != null && (!Number.isFinite(result.uptime) || result.uptime < 0)) throw new Error('Invalid telemetry uptime')
   result.specs = fields(stats.specs, ['cpu', 'cores', 'memory', 'disk', 'gpu', 'vram'])
   result.usage = fields(stats.usage, ['cpu', 'memory', 'disk', 'gpu', 'gpu_vram', 'temperature', 'net_rx_rate', 'net_tx_rate', 'disk_read_rate', 'disk_write_rate'])
