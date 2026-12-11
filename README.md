@@ -52,12 +52,12 @@ Each monitored Linux machine runs `agent/telemetry_agent.py`. The dashboard host
 
 ### Production dashboard host
 
-- Python 3.9 or newer
+- Python 3.12 or newer
 - A Linux user with a working systemd user session
 
 ### Telemetry agents
 
-- Linux with Python 3.9 or newer
+- Linux with Python 3.12 or newer
 - `systemctl` for service monitoring
 - The Docker CLI and permission to use the Docker socket, for container monitoring
 - Optional: `lspci` to identify GPUs
