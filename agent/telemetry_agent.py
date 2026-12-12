@@ -890,7 +890,9 @@ def top_processes(previous, current, total_jiffies, memory_total, page_size):
         ranked.append({
             "pid": pid,
             "name": name[:64],
-            "cpu": round(100 * (jiffies - before[1]) / total_jiffies, 1),
+            # Process counters are read a few ms after /proc/stat, so a fully busy
+            # process can briefly measure above the whole machine.
+            "cpu": min(100.0, round(100 * (jiffies - before[1]) / total_jiffies, 1)),
             "memory": round(100 * rss * page_size / memory_total, 1) if memory_total else None,
         })
     ranked.sort(key=lambda item: item["cpu"], reverse=True)

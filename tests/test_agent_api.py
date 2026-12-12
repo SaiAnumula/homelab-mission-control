@@ -232,3 +232,7 @@ class LiveTelemetryTests(unittest.TestCase):
             handler.do_GET()
         cache.get.assert_not_called()
         self.assertEqual(json.loads(handler.wfile.getvalue())["cpu"], 5)
+
+    def test_process_share_never_exceeds_the_whole_machine(self):
+        ranked = agent.top_processes({1: ("busy", 0, 0)}, {1: ("busy", 105, 0)}, 100, 0, 4096)
+        self.assertEqual(ranked[0]["cpu"], 100.0)
