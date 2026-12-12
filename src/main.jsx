@@ -1,21 +1,25 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { LayoutGrid, Monitor, Moon, PanelTop, Sun } from 'lucide-react'
+import { Activity, Database, LayoutGrid, Monitor, Moon, PanelTop, RefreshCw, ShieldCheck, Sun } from 'lucide-react'
+import './chrome.css'
 import overviewStyles from './overview/styles.css?inline'
 import focusStyles from './focus/styles.css?inline'
 import { OverviewView } from './overview/OverviewView.jsx'
 import { FocusView } from './focus/FocusView.jsx'
-import { createPoller } from './polling.js'
+import { createPoller, deviceStatus } from './polling.js'
 import { appendHistory, createLivePoller } from './live.js'
 import { STORAGE_KEY, applyTheme, describe, nextMode, readPreference, savePreference } from './theme.js'
 import { readView, saveView } from './view.js'
 
 // The two layouts reuse class names such as .core, .panel and .plot with different rules,
-// so only the active layout's stylesheet is in the document.
+// so only the active layout's stylesheet is in the document. chrome.css holds the shared
+// palette and the header and footer, under mc- class names that neither layout uses.
 const views = {
   overview: { label: 'Overview', Icon: LayoutGrid, View: OverviewView, styles: overviewStyles },
   focus: { label: 'Focus', Icon: PanelTop, View: FocusView, styles: focusStyles },
 }
+
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' })
 
 function getStorage() {
   try {
@@ -59,7 +63,7 @@ function ThemeToggle({ mode, onCycle }) {
   const label = describe(mode)
   return <button
     type="button"
-    className="theme-toggle"
+    className="mc-button mc-theme"
     onClick={onCycle}
     aria-label={label}
     title={label}
@@ -69,11 +73,11 @@ function ThemeToggle({ mode, onCycle }) {
 }
 
 function ViewToggle({ view, onChange }) {
-  return <div className="view-toggle" role="group" aria-label="Layout">
+  return <div className="mc-toggle" role="group" aria-label="Layout">
     {Object.entries(views).map(([key, { label, Icon }]) =>
       <button key={key} type="button" aria-pressed={view === key} onClick={() => onChange(key)}
         title={key === 'overview' ? 'All hosts side by side' : 'One host in detail'}>
-        <Icon size={15} /><span>{label}</span>
+        <Icon size={14} /><span>{label.toUpperCase()}</span>
       </button>)}
   </div>
 }
@@ -134,12 +138,41 @@ function App() {
     setView(next)
   }
   const { View } = views[view]
-  return <View data={data} loading={loading} error={error} pollDelay={pollDelay} live={live} history={history}
-    onRefresh={() => poller.current?.refresh()}
-    controls={<>
-      <ViewToggle view={view} onChange={changeView} />
-      <ThemeToggle mode={themeMode} onCycle={cycleTheme} />
-    </>} />
+  const stale = Boolean(error)
+  const statuses = data.devices.map(device => deviceStatus(device, stale))
+  const count = statuses.length
+  const online = statuses.filter(status => status === 'up').length
+  const recovery = stale || statuses.some(status => status === 'stale' || status === 'down')
+  const updated = Date.parse(data.updatedAt ?? '')
+  const summary = stale ? 'TELEMETRY STALE' : loading && !count ? 'CONNECTING' : !count ? 'NO NODES'
+    : online === count ? 'NETWORK UP' : 'NETWORK DEGRADED'
+  return <main className="mc-main">
+    <header className="mc-header">
+      <div className="mc-brand">
+        <div className="mc-mark"><Activity size={23}/></div>
+        <div><span>SYS::{view.toUpperCase()}</span><h1>mission_control</h1></div>
+      </div>
+      <div className="mc-right">
+        {view === 'focus' && count > 1 && <span className="mc-hint">HOST <kbd>←</kbd><kbd>→</kbd></span>}
+        <ViewToggle view={view} onChange={changeView} />
+        <div className={`mc-summary${online === count && !stale ? '' : ' mc-warn'}`}>
+          <span><i/> {summary}</span><b>{online}<small> / {count} NODES</small></b>
+        </div>
+        <button type="button" className="mc-button" onClick={() => poller.current?.refresh()} disabled={loading}
+          aria-label="Refresh telemetry" title="Refresh telemetry" aria-busy={loading}>
+          <RefreshCw size={18} className={loading ? 'mc-spin' : ''}/>
+        </button>
+      </div>
+    </header>
+    <div className="mc-rule"><span>{stale ? 'STALE TELEMETRY' : 'TELEMETRY'}</span><i/></div>
+    <View data={data} loading={loading} error={error} live={live} history={history} />
+    <footer className="mc-footer">
+      <span><ShieldCheck size={14}/> SECURE LOCAL TELEMETRY</span>
+      <span>{recovery ? 'RECOVERY VIEW' : 'SNAPSHOT'} · {pollDelay / 1000}S{Object.values(live).some(Boolean) && ' · LIVE 1S'}</span>
+      <span><Database size={14}/> {Number.isFinite(updated) ? clock.format(updated) : 'WAITING'}</span>
+    </footer>
+    <ThemeToggle mode={themeMode} onCycle={cycleTheme} />
+  </main>
 }
 
 const root = document.getElementById('root')

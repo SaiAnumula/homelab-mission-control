@@ -1,4 +1,4 @@
-import { Activity, CircleAlert, Clock3, Database, Laptop, Monitor, RefreshCw, Server } from 'lucide-react'
+import { Activity, CircleAlert, Clock3, Laptop, Monitor, Server } from 'lucide-react'
 import { DeviceMetrics } from './DeviceMetrics.jsx'
 import { Inventory } from './Inventory.jsx'
 import { deviceStatus } from '../polling.js'
@@ -50,37 +50,14 @@ function DeviceCard({ device, status, live, history }) {
   </article>
 }
 
-export function OverviewView({ data, loading, error, pollDelay, live, history, onRefresh, controls }) {
-  const stale = Boolean(error)
-  const statuses = data.devices.map(device => deviceStatus(device, stale))
-  const healthy = statuses.filter(status => status === 'up').length
+export function OverviewView({ data, loading, error, live, history }) {
+  const statuses = data.devices.map(device => deviceStatus(device, Boolean(error)))
   const count = statuses.length
-  const recovery = stale || statuses.some(status => status === 'stale' || status === 'down')
-  return <main>
-    <header>
-      <div className="brand">
-        <div className="mark"><Activity size={24} strokeWidth={2.4}/></div>
-        <h1>Mission Control</h1>
-      </div>
-      <div className={`summary ${healthy === count && !stale ? 'up' : 'degraded'}`}>
-        <i/>{stale ? 'Telemetry stale' : count ? `${healthy} of ${count} devices healthy` : loading ? 'Connecting' : 'No devices'}
-      </div>
-      <div className="actions">
-        <button onClick={onRefresh} disabled={loading} aria-label="Refresh telemetry" aria-busy={loading}>
-          <RefreshCw size={16} className={loading ? 'spin' : ''}/><span>Refresh</span>
-        </button>
-        {controls}
-      </div>
-    </header>
+  return <>
     {error && <div className="error" role="alert"><CircleAlert size={18}/>{error}</div>}
-    {loading && !count ? <div className="loading" role="status"><Activity/> Connecting to devices…</div> : <section className="device-grid" aria-busy={loading} aria-label="Devices">
+    {loading && !count ? <div className="loading" role="status"><Activity/> Establishing telemetry link…</div> : <section className="device-grid" aria-busy={loading} aria-label="Devices">
       {!error && !count && <div className="loading">No devices configured. Add a device to your local configuration.</div>}
       {data.devices.map((device, i) => <DeviceCard device={device} status={statuses[i]} live={live[device.id]} history={history[device.id]} key={device.id}/>)}
     </section>}
-    <footer>
-      <span><Database size={14}/>{recovery ? 'Recovery polling' : 'Snapshot'} every {pollDelay / 1000}s</span>
-      {Object.values(live).some(Boolean) && <span><Activity size={15}/>Live every 1s</span>}
-      <span>Last snapshot <Timestamp iso={data.updatedAt}/></span>
-    </footer>
-  </main>
+  </>
 }

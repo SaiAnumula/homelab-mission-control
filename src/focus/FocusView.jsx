@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, AlertTriangle, Clock3, Laptop, Monitor, RefreshCw, Server } from 'lucide-react'
+import { Activity, AlertTriangle, Clock3, Laptop, Monitor, Server } from 'lucide-react'
 import { deviceStatus } from '../polling.js'
 import { alertCount, hostShortcut, selectedIndex } from './focus.js'
 import { Metrics, Trace, reading } from './metrics.jsx'
@@ -119,7 +119,7 @@ function Host({ host, index }) {
   </article>
 }
 
-export function FocusView({ data, loading, error, pollDelay, live, history, onRefresh, controls }) {
+export function FocusView({ data, loading, error, live, history }) {
   const [hash, setHash] = useState(globalThis.location.hash)
   useEffect(() => {
     const change = () => setHash(globalThis.location.hash)
@@ -128,32 +128,13 @@ export function FocusView({ data, loading, error, pollDelay, live, history, onRe
   }, [])
   const index = selectedIndex(data.devices, hash)
   const hosts = data.devices.map(device => hostData(device, Boolean(error), live[device.id], history[device.id]))
-  const healthy = hosts.filter(host => host.status === 'up').length
-  return <main>
-    <header>
-      <h1><svg viewBox="0 0 36 32" aria-hidden="true">
-        <path d="M3 19v-6M10 25V7M17 29V3M24 23V9M31 18v-4" />
-      </svg>Mission Control</h1>
-      {!!hosts.length && <span className={`summary ${healthy === hosts.length ? 'healthy' : 'warn'}`}>
-        {healthy} / {hosts.length} healthy
-      </span>}
-      <div className="actions">
-        <span>Switch host <kbd>←</kbd><kbd>→</kbd></span>
-        <button onClick={onRefresh} disabled={loading} aria-label="Refresh telemetry"
-          title="Refresh telemetry" aria-busy={loading}><RefreshCw size={17} className={loading ? 'spin' : ''} /></button>
-        {controls}
-      </div>
-    </header>
+  return <>
     {error && <div className="notice danger" role="alert">{error}</div>}
     {hosts.length ? <>
       <Fleet hosts={hosts} index={index} />
       <Host key={hosts[index].device.id} host={hosts[index]} index={index} />
     </> : !error && <div className="empty" role="status">
-      {loading ? 'Connecting to hosts…' : 'No hosts configured. Add a device to your local configuration.'}
+      {loading ? 'Establishing telemetry link…' : 'No hosts configured. Add a device to your local configuration.'}
     </div>}
-    <footer>
-      <span>{error || hosts.some(host => host.outdated) ? 'Recovery' : 'Snapshot'} interval {pollDelay / 1000}s</span>
-      <span>Last snapshot {checkedTime(data.updatedAt)}</span>
-    </footer>
-  </main>
+  </>
 }
