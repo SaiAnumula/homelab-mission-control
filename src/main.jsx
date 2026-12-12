@@ -84,7 +84,8 @@ function ThemeToggle({ mode, onCycle }) {
 function Toggle({ label, options, value, onChange }) {
   return <div className="mc-toggle" role="group" aria-label={label}>
     {/** @type {Array<[T, { label: string, Icon: import('lucide-react').LucideIcon, title: string }]>} */ (Object.entries(options)).map(([key, option]) =>
-      <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)} title={option.title}>
+      <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)} title={option.title}
+        aria-label={option.label}>
         <option.Icon size={14} /><span>{option.label.toUpperCase()}</span>
       </button>)}
   </div>
@@ -138,8 +139,12 @@ function App() {
   const [view, setView] = useState(() => readView(getStorage()))
   const sheet = useRef(/** @type {HTMLStyleElement | null} */ (null))
   useLayoutEffect(() => {
-    sheet.current ??= document.head.appendChild(document.createElement('style'))
-    sheet.current.textContent = views[view].styles
+    const element = document.head.appendChild(document.createElement('style'))
+    sheet.current = element
+    return () => { element.remove(); sheet.current = null }
+  }, [])
+  useLayoutEffect(() => {
+    if (sheet.current) sheet.current.textContent = views[view].styles
   }, [view])
   const changeView = (/** @type {import('./view.js').ViewMode} */ next) => {
     saveView(getStorage(), next)
@@ -172,7 +177,7 @@ function App() {
         {view === 'focus' && count > 1 && <span className="mc-hint">HOST <kbd>←</kbd><kbd>→</kbd></span>}
         <Toggle label="Layout" options={views} value={view} onChange={changeView} />
         <Toggle label="Style" options={looks} value={look} onChange={changeLook} />
-        <div className={`mc-summary${online === count && !stale ? '' : ' mc-warn'}`}>
+        <div className={`mc-summary${count && online === count && !stale ? '' : ' mc-warn'}`}>
           <span><i/> {summary}</span><b>{online}<small> / {count} NODES</small></b>
         </div>
         <button type="button" className="mc-button" onClick={() => poller.current?.refresh()} disabled={loading}

@@ -121,7 +121,7 @@ h2 { font-size: 16px; font-weight: 500; letter-spacing: -.02em; line-height: 1.2
   letter-spacing: .12em;
 }
 
-.notice { margin-bottom: 14px; }
+.notice { margin: 0 var(--pad) 14px; }
 .notice, .error { padding: 10px 14px; border: 1px solid color-mix(in srgb, currentColor 40%, transparent); color: var(--amber); background: color-mix(in srgb, currentColor 8%, transparent); font-size: 13px; overflow-wrap: anywhere; }
 .error { margin-bottom: 16px; color: var(--red); }
 .loading { grid-column: 1 / -1; justify-content: center; color: var(--muted); padding: 60px 0; }
@@ -250,6 +250,7 @@ details.history:not([open]) { margin-bottom: 8px; }
 .process-scroll {
   height: 196px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
   border-bottom: 1px solid var(--rule);

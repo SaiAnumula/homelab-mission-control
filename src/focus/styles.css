@@ -119,7 +119,7 @@ tbody tr:hover { background: var(--inset) }
 .alerts, .demo { border: 1px solid color-mix(in srgb, currentColor 40%, transparent); padding: 0 6px; text-transform: uppercase }
 .demo { color: var(--gold) }
 .outdated { color: var(--state); display: block; font-size: 11px; margin-top: 3px }
-.previews { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 12px; gap: 6% }
+.previews { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 12px; gap: 3% }
 .previews > span { display: grid; gap: 5px; min-width: 0; grid-template-rows: auto 21px }
 .previews span span { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; gap: 3px }
 .previews b { color: var(--tone); font: 500 12px var(--mono) }
@@ -240,8 +240,8 @@ article { grid-template-columns: minmax(0, 1fr) }
 .rates span { gap: 4px; color: var(--muted) }
 .rates svg { width: 15px; height: 15px; color: var(--tone) }
 .rates b { color: var(--text); font: 500 13px var(--mono); margin-left: 2px }
-.network :is(.rates, .plot) > :last-child { --tone: var(--teal) }
-.disk :is(.rates, .plot) > :last-child { --tone: var(--violet) }
+.network :is(.rates > :last-child, .plot > .secondary) { --tone: var(--teal) }
+.disk :is(.rates > :last-child, .plot > .secondary) { --tone: var(--violet) }
 .throughput .plot { flex: 1; min-height: 55px; background-size: 12.5% 50% }
 
 table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 9px; font-size: 13px }
@@ -251,9 +251,10 @@ td:nth-child(2) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis
 .processes { display: flex; flex-direction: column; height: 0; min-height: 100% }
 /* Takes its height from the memory and network columns and scrolls, so the row of
    panels keeps its size as the number of busy processes changes. */
-.process-scroll { flex: 1; min-height: 0; overflow-y: auto; margin-top: 9px; scrollbar-width: thin; scrollbar-color: var(--rule) transparent }
+.process-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; margin-top: 9px; scrollbar-width: thin; scrollbar-color: var(--rule) transparent }
 .process-scroll table { margin-top: 0 }
-.process-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--panel) }
+.process-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); box-shadow: inset 0 -1px var(--grid) }
+.process-scroll th button:focus-visible { outline-offset: -2px }
 td.idle { color: var(--mc-dim); padding-top: 12px }
 th { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--mc-dim) }
 th:first-child { width: 17% }
@@ -267,6 +268,9 @@ td .meter { flex: 1; height: 4px; margin-left: 10px; background: var(--mc-track-
 /* The workload column takes the height of the storage column and scrolls its rows,
    so a long container list doesn't run past the storage and Btrfs boxes. */
 .workloads { height: 0; min-height: 100%; grid-template-rows: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr) }
+/* A floor for hosts with little storage, so the workload panels keep a few visible rows. */
+.inventory:not(.single) { grid-template-rows: minmax(280px, auto) }
+.inventory:not(.single):has(.workloads > .panel + .panel) { grid-template-rows: minmax(440px, auto) }
 .workloads .panel { display: flex; flex-direction: column; min-height: 0 }
 .workloads .rows { flex: 1; min-height: 0; border-top: 1px solid var(--grid); overflow-y: auto; margin-right: -8px; padding-right: 8px; scrollbar-width: thin; scrollbar-color: var(--rule) transparent }
 .workloads .rows .row:first-child { border-top: 0 }
@@ -307,7 +311,8 @@ td .meter { flex: 1; height: 4px; margin-left: 10px; background: var(--mc-track-
   .process-scroll { flex: none; height: 300px }
   td .meter { display: block }
   .inventory { grid-template-columns: minmax(0, 1fr) }
-  .workloads { height: auto; min-height: 0 }
+  .inventory:not(.single), .inventory:not(.single):has(.workloads > .panel + .panel) { grid-template-rows: none }
+  .workloads { height: auto; min-height: 0; grid-template-rows: none; grid-auto-rows: auto }
   .workloads .rows { max-height: 420px }
   .host-head { gap: 8px 12px }
   .freshness { gap: 8px }
@@ -360,14 +365,14 @@ td .meter { flex: 1; height: 4px; margin-left: 10px; background: var(--mc-track-
 /* Clean look: one accent, a muted second series, no glows or accent strips, softer corners. */
 :root[data-look="clean"] :is(.temperature, .amber, .disk) { --tone: var(--mc-cyan) }
 :root[data-look="clean"] .temperature { color: var(--muted) }
-:root[data-look="clean"] :is(.network, .disk) :is(.rates, .plot) > :last-child { --tone: var(--mc-muted) }
+:root[data-look="clean"] :is(.network, .disk) :is(.rates > :last-child, .plot > .secondary) { --tone: var(--mc-muted) }
 :root[data-look="clean"] :is(.tile, .panel) { border-radius: 10px; box-shadow: 0 1px 2px light-dark(#1018280d, #0004) }
 :root[data-look="clean"] :is(.tile, .panel)::before { content: none }
 :root[data-look="clean"] .tile[aria-selected="true"] { box-shadow: inset 0 0 0 1px var(--mc-cyan) }
 :root[data-look="clean"] :is(.status, .alerts, .demo) { border-radius: 5px }
 :root[data-look="clean"] .status::before, :root[data-look="clean"] .plot i { border-radius: 50%; box-shadow: none }
 :root[data-look="clean"] :is(.meter, .meter i) { border-radius: 3px; box-shadow: none }
-:root[data-look="clean"] .core-bar { mask: none; border-radius: 3px; height: 8px }
+:root[data-look="clean"] .core-bar { mask: none; border-radius: 3px; height: 8px; overflow: hidden }
 :root[data-look="clean"] .core-bar i { background: var(--mc-cyan) }
 :root[data-look="clean"] h3 { color: var(--text) }
 :root[data-look="clean"] kbd { border-radius: 4px }

@@ -83,6 +83,8 @@
 :root[data-look="clean"] .mc-summary i { border-radius: 50%; box-shadow: none; }
 :root[data-look="clean"] .mc-button,
 :root[data-look="clean"] .mc-toggle { border-radius: 6px; }
+:root[data-look="clean"] .mc-toggle { overflow: hidden; }
+.mc-toggle button:focus-visible { outline-offset: -3px; }
 :root[data-look="clean"] .mc-footer { border-radius: 6px; }
 
 :root[data-theme="light"] { color-scheme: light; }
@@ -202,13 +204,19 @@ body::before {
 .mc-footer span { gap: 6px; }
 .mc-footer span:last-child { margin-left: auto; }
 
+@media (max-width: 1180px) {
+  .mc-header { flex-wrap: wrap; row-gap: 12px; }
+  .mc-hint { display: none; }
+  .mc-right { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+}
+
 @media (max-width: 760px) {
-  .mc-header { flex-wrap: wrap; }
-  .mc-hint, .mc-toggle span { display: none; }
-  .mc-right { width: 100%; justify-content: space-between; }
+  .mc-toggle span { display: none; }
+  .mc-right { width: 100%; gap: 8px; justify-content: space-between; }
+  .mc-summary { padding: 0 10px; }
   .mc-footer { flex-wrap: wrap; gap: 8px 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mc-spin { animation: none; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }

@@ -87,7 +87,7 @@ function Cores({ live, core, selectCore }) {
       {live.load?.length > 0 && <span title="Load averages over 1, 5 and 15 minutes">Load <code>{live.load.map(value => value.toFixed(2)).join('  ')}</code></span>}
     </div>
     <div className={columns === 6 ? 'core-grid dense' : 'core-grid'} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-      {live.cores.map((value, index) => <button key={index} className="core" aria-label={`Core ${index}: ${value}%`} aria-pressed={index === core}
+      {live.cores.map((value, index) => <button type="button" key={index} className="core" aria-label={`Core ${index}: ${value}%`} aria-pressed={index === core}
         title={index === core ? 'Return to device history' : `Show core ${index} history`}
         onClick={() => selectCore(index === core ? null : index)}
         style={{ backgroundColor: `color-mix(in srgb, var(--heat) ${Math.min(100, Math.max(0, value))}%, var(--idle))` }}>
@@ -140,7 +140,7 @@ export function DeviceMetrics({ snapshot, live, history }) {
         const values = enabled ? history[key].slice(-30) : []
         const tx = enabled && network ? history.net_tx.slice(-30) : []
         const max = Math.max(network ? 1 : 20, ...values.filter(Number.isFinite), ...tx.filter(Number.isFinite))
-        return <button className="kpi" disabled={!enabled} key={key} onClick={() => { selectCore(null); select(metric); setHistoryOpen(true) }}
+        return <button type="button" className="kpi" disabled={!enabled} key={key} onClick={() => { selectCore(null); select(metric); setHistoryOpen(true) }}
           title={enabled ? `Show ${title.toLowerCase()} history` : title}
           aria-pressed={core == null && current === metric}>
           <span>{label}</span>

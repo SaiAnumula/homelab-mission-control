@@ -51,16 +51,16 @@ function Workloads({ items, docker = false, error = '' }) {
       {!error && <span>{items.filter(item => item.state === active).length} / {items.length} {active}</span>}
     </div>
     {error && <p className="danger">Docker check failed. {error}</p>}
-    <div className="rows">{items.map(item => {
+    {!!items.length && <div className="rows">{items.map(item => {
       const running = item.state === active
       const check = ['healthy', 'unhealthy', 'starting'].includes(item.health) ? item.health : 'NO CHECK'
       const state = docker && running ? check : item.state
       return <div className="workload row" key={item.id || item.name}>
         <b>{item.name}</b>
         <span>{docker ? item.status || item.state : item.detail}</span>
-        <span className={running ? docker ? check : 'healthy' : 'danger'}>{state.toUpperCase()}</span>
+        <span className={running ? docker ? check === 'NO CHECK' ? undefined : check : 'healthy' : 'danger'}>{state.toUpperCase()}</span>
       </div>
-    })}</div>
+    })}</div>}
   </section>
 }
 

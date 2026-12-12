@@ -46,10 +46,11 @@ function Fleet({ hosts, index }) {
   }, [index, count])
   useEffect(() => {
     const handleKey = event => {
+      const target = event.target
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-          event.target.isContentEditable || event.target.closest('input, textarea, select')) return
-      const next = hostShortcut(event.key, index, count)
-      if (next == null) return
+          (target instanceof globalThis.HTMLElement && (target.isContentEditable || target.closest('input, textarea, select')))) return
+      const next = count > 1 ? hostShortcut(event.key, index, count) : null
+      if (next == null || next === index) return
       event.preventDefault()
       const tab = rail.current?.querySelectorAll('button')[next]
       tab?.focus({ preventScroll: true })
@@ -62,16 +63,16 @@ function Fleet({ hosts, index }) {
     {hosts.map(({ device, status, usage, history, outdated }, i) => {
       const Icon = icons[device.type] ?? Server
       const alerts = alertCount(device, status)
-      return <button key={device.id} className={`tile ${status}`} role="tab" id={`host-tab-${i}`}
+      return <button type="button" key={device.id} className={`tile ${status}`} role="tab" id={`host-tab-${i}`}
         aria-selected={index === i} tabIndex={index === i ? 0 : -1} aria-controls="host-panel"
         title={`${device.name} · Last checked ${checkedTime(device.checkedAt)}`}
-        aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
+        aria-keyshortcuts={count > 1 && i < 9 ? String(i + 1) : undefined}
         onClick={() => { globalThis.location.hash = encodeURIComponent(device.id) }}>
         <span className="tile-head">
           <Icon size={17} className={device.accent} />
           <b title={device.name}>{device.name}</b>
           {device.demo && <span className="demo">Demo</span>}
-          {alerts > 0 && <span className="alerts" aria-label={`${alerts} alerts`}><AlertTriangle size={13} />{alerts}</span>}
+          {alerts > 0 && <span className="alerts" aria-label={`${alerts} ${alerts === 1 ? 'alert' : 'alerts'}`}><AlertTriangle size={13} />{alerts}</span>}
           <Status status={status} />
           {i < 9 && <kbd>{i + 1}</kbd>}
         </span>
@@ -81,7 +82,7 @@ function Fleet({ hosts, index }) {
             return <span key={key} className={key}>
               <span>{name} <b>{reading(usage[key], key === 'temperature' ? '°C' : '%')}</b></span>
               {Number.isFinite(usage[key]) && values?.some(Number.isFinite)
-                ? <Trace values={values} max={Math.max(10, ...values)} label={name + ' trend'} />
+                ? <Trace values={values} max={Math.max(10, ...values)} />
                 : <i />}
             </span>
           })}
@@ -109,9 +110,10 @@ function Host({ host, index }) {
         <span>Last checked {checkedTime(device.checkedAt)}</span>
       </div>
     </div>
-    {outdated && <div className="notice warn" role="status">
-      {device.error || (status === 'down' ? 'Host unreachable' : 'Waiting for fresh telemetry')}. Readings may be outdated.
-      {device.lastGoodAt && ` Last telemetry ${new Date(device.lastGoodAt).toLocaleString()}`}
+    {(outdated || (device.error && device.docker_status !== 'error')) && <div className="notice warn" role="status">
+      {device.error || (status === 'down' ? 'Host unreachable' : 'Waiting for fresh telemetry')}.
+      {outdated && ' Readings may be outdated.'}
+      {outdated && Number.isFinite(Date.parse(device.lastGoodAt ?? '')) && ` Last telemetry ${new Date(device.lastGoodAt).toLocaleString()}`}
     </div>}
     <Metrics {...host} />
     <Inventory device={device} />

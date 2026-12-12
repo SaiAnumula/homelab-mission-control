@@ -12,14 +12,16 @@ export function Meter({ value }) {
   return <span className="meter" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(value, 100))}%` }} /></span>
 }
 
-export function Trace({ values = [], max = 100, label, large = false }) {
+/** @param {{ values?: Array<number | null>, max?: number, label?: string, large?: boolean, secondary?: boolean }} props */
+export function Trace({ values = [], max = 100, label, large = false, secondary = false }) {
   const id = useId()
   const paths = []
   let line = '', start = 0
   for (let i = 0; i < values.length; i++) {
-    if (!Number.isFinite(values[i])) continue
+    const value = values[i]
+    if (value == null || !Number.isFinite(value)) continue
     const end = values.length === 1 ? 1000 : Math.round(1000 * i / (values.length - 1))
-    const y = Math.round(1000 * (1 - Math.min(1, Math.max(0, values[i] / max))))
+    const y = Math.round(1000 * (1 - Math.min(1, Math.max(0, value / max))))
     if (!line) start = end
     line += `${line ? 'L' : 'M'}${end} ${y}`
     if (!Number.isFinite(values[i + 1])) {
@@ -31,7 +33,8 @@ export function Trace({ values = [], max = 100, label, large = false }) {
     }
   }
   if (!paths.length) return null
-  return <svg className="trace" viewBox="0 0 1000 1000" preserveAspectRatio="none" role="img" aria-label={label}>
+  const a11y = label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true }
+  return <svg className={secondary ? 'trace secondary' : 'trace'} viewBox="0 0 1000 1000" preserveAspectRatio="none" {...a11y}>
     <defs>
       <linearGradient id={id} x2="0" y2="1">
         <stop stopColor="currentColor" stopOpacity={large ? .42 : .27} />
@@ -140,7 +143,7 @@ function Throughput({ disk = false, usage, live, history }) {
       <b>{Number.isFinite(live?.[key]) ? formatRate(live[key]) : usage[key + '_rate'] || 'N/A'}</b>
     </span>)}</div>
     {available && <div className="plot">{keys.map((key, i) =>
-      <Trace key={key} label={names[i] + ' history'} values={history[key]} max={peak || 1} />)}</div>}
+      <Trace key={key} label={names[i] + ' history'} values={history[key]} max={peak || 1} secondary={i === 1} />)}</div>}
   </section>
 }
 
@@ -155,7 +158,7 @@ function Processes({ processes }) {
         const active = sort.key === key
         const Icon = !active ? ArrowDownUp : sort.ascending ? ArrowUp : ArrowDown
         return <th key={key} aria-sort={active ? sort.ascending ? 'ascending' : 'descending' : undefined}>
-          <button onClick={() => setSort({ key, ascending: active && !sort.ascending })}>
+          <button type="button" onClick={() => setSort({ key, ascending: active && !sort.ascending })}>
             {key === 'cpu' ? 'CPU' : 'Mem'}<Icon size={13} />
           </button>
         </th>
