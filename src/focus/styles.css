@@ -243,7 +243,12 @@ th button:hover, th[aria-sort] { color: var(--blue) }
 td { border-top: 1px solid var(--grid) }
 td span { font: 12px var(--mono); color: var(--tone); display: flex; align-items: center; gap: 6px; justify-content: end }
 td .meter { flex: 1; height: 4px; margin-left: 10px }
-.inventory { align-items: start }
+/* The workload column takes the height of the storage column and scrolls its rows,
+   so a long container list doesn't run past the storage and Btrfs boxes. */
+.workloads { height: 0; min-height: 100%; grid-template-rows: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr) }
+.workloads .panel { display: flex; flex-direction: column; min-height: 0 }
+.workloads .rows { flex: 1; min-height: 0; border-top: 1px solid var(--grid); overflow-y: auto; margin-right: -8px; padding-right: 8px; scrollbar-width: thin; scrollbar-color: var(--rule) transparent }
+.workloads .rows .row:first-child { border-top: 0 }
 .inventory .heading { padding-bottom: 12px }
 .row { display: grid; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--grid); font-size: 13px }
 .row:last-child { padding-bottom: 0 }
@@ -283,6 +288,8 @@ td .meter { flex: 1; height: 4px; margin-left: 10px }
   td .meter { display: block }
   .core-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
   .inventory { grid-template-columns: minmax(0, 1fr) }
+  .workloads { height: auto; min-height: 0 }
+  .workloads .rows { max-height: 420px }
   .host-head { gap: 8px 12px }
   .freshness { gap: 8px }
 }

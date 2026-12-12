@@ -51,7 +51,7 @@ function Workloads({ items, docker = false, error = '' }) {
       {!error && <span>{items.filter(item => item.state === active).length} / {items.length} {active}</span>}
     </div>
     {error && <p className="danger">Docker check failed. {error}</p>}
-    {items.map(item => {
+    <div className="rows">{items.map(item => {
       const running = item.state === active
       const check = ['healthy', 'unhealthy', 'starting'].includes(item.health) ? item.health : 'NO CHECK'
       const state = docker && running ? check : item.state
@@ -60,7 +60,7 @@ function Workloads({ items, docker = false, error = '' }) {
         <span>{docker ? item.status || item.state : item.detail}</span>
         <span className={running ? docker ? check : 'healthy' : 'danger'}>{state.toUpperCase()}</span>
       </div>
-    })}
+    })}</div>
   </section>
 }
 
@@ -84,7 +84,7 @@ function HostInventory({ device }) {
       </section>
       {!!device.btrfs?.length && <Btrfs mounts={device.btrfs} />}
     </div>
-    {!!workloads && <div className="stack">
+    {!!workloads && <div className="stack workloads">
       {(failed || !!device.containers?.length) && <Workloads docker items={device.containers ?? []}
         error={failed ? device.error || 'Container status unavailable.' : ''} />}
       {!!device.services?.length && <Workloads items={device.services} />}
