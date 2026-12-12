@@ -39,6 +39,52 @@
   color: var(--mc-text);
 }
 
+/* Clean look: neutral greys, one blue accent, and colour kept for status only.
+   Both layouts read these variables, so most of the switch happens here. */
+:root[data-look="clean"] {
+  --mc-font: system-ui, -apple-system, 'Segoe UI', 'Adwaita Sans', Roboto, sans-serif;
+
+  --mc-bg: light-dark(#f6f7f9, #0f1115);
+  --mc-surface: light-dark(#ffffff, #16181d);
+  --mc-inset: light-dark(#f2f4f7, #1b1e24);
+  --mc-raised: light-dark(#ffffff, #1d2026);
+  --mc-hover: light-dark(#eef0f3, #20232a);
+  --mc-scanline: transparent;
+
+  --mc-border: light-dark(#e3e6eb, #2a2e36);
+  --mc-border-strong: light-dark(#cfd4dc, #383d47);
+  --mc-border-card: light-dark(#e3e6eb, #2a2e36);
+  --mc-border-subtle: light-dark(#eceef2, #23262d);
+  --mc-border-faint: light-dark(#f0f2f5, #1f2228);
+  --mc-bracket: transparent;
+
+  --mc-text: light-dark(#111827, #e5e7eb);
+  --mc-muted: light-dark(#4b5563, #9ca3af);
+  --mc-dim: light-dark(#6b7280, #7c8390);
+
+  --mc-cyan: light-dark(#2563eb, #7aa7f5);
+  --mc-blue: var(--mc-cyan);
+  --mc-purple: var(--mc-cyan);
+  --mc-green: light-dark(#15803d, #5cb87a);
+  --mc-amber: light-dark(#b45309, #d6a04a);
+  --mc-red: light-dark(#b91c1c, #e5636b);
+
+  --mc-track-1: light-dark(#e5e7eb, #2a2e36);
+  --mc-track-2: var(--mc-track-1);
+  --mc-glow: transparent;
+}
+
+:root[data-look="clean"] .mc-header h1 { color: var(--mc-text); font-weight: 600; letter-spacing: -.02em; }
+:root[data-look="clean"] .mc-header h1::before,
+:root[data-look="clean"] .mc-header h1::after,
+:root[data-look="clean"] .mc-rule::before,
+:root[data-look="clean"] .mc-rule::after { content: none; }
+:root[data-look="clean"] .mc-mark { border-radius: 8px; box-shadow: none; }
+:root[data-look="clean"] .mc-summary i { border-radius: 50%; box-shadow: none; }
+:root[data-look="clean"] .mc-button,
+:root[data-look="clean"] .mc-toggle { border-radius: 6px; }
+:root[data-look="clean"] .mc-footer { border-radius: 6px; }
+
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 

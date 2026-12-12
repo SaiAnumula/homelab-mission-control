@@ -1,27 +1,56 @@
 export const VIEW_KEY = 'mc-view'
+export const LOOK_KEY = 'mc-look'
 
 /** @typedef {'overview' | 'focus'} ViewMode */
+/** @typedef {'terminal' | 'clean'} LookMode */
 
 /**
  * @param {{ getItem?: (key: string) => string | null } | null | undefined} storage
- * @returns {ViewMode}
+ * @param {string} key
+ * @param {string} alternative the only stored value that overrides the default
+ * @param {string} fallback
  */
-export function readView(storage) {
+function read(storage, key, alternative, fallback) {
   try {
-    return storage?.getItem?.(VIEW_KEY) === 'focus' ? 'focus' : 'overview'
+    return storage?.getItem?.(key) === alternative ? alternative : fallback
   } catch {
-    return 'overview'
+    return fallback
   }
 }
 
 /**
  * @param {{ setItem?: (key: string, value: string) => void } | null | undefined} storage
- * @param {ViewMode} view
+ * @param {string} key
+ * @param {string} value
  */
-export function saveView(storage, view) {
+function save(storage, key, value) {
   try {
-    storage?.setItem?.(VIEW_KEY, view)
+    storage?.setItem?.(key, value)
   } catch {
-    // Storage can be unavailable in private browsing; the view still switches for this visit.
+    // Storage can be unavailable in private browsing; the choice still applies for this visit.
   }
 }
+
+/**
+ * @param {{ getItem?: (key: string) => string | null } | null | undefined} storage
+ * @returns {ViewMode}
+ */
+export const readView = storage => /** @type {ViewMode} */ (read(storage, VIEW_KEY, 'focus', 'overview'))
+
+/**
+ * @param {{ setItem?: (key: string, value: string) => void } | null | undefined} storage
+ * @param {ViewMode} view
+ */
+export const saveView = (storage, view) => save(storage, VIEW_KEY, view)
+
+/**
+ * @param {{ getItem?: (key: string) => string | null } | null | undefined} storage
+ * @returns {LookMode}
+ */
+export const readLook = storage => /** @type {LookMode} */ (read(storage, LOOK_KEY, 'clean', 'terminal'))
+
+/**
+ * @param {{ setItem?: (key: string, value: string) => void } | null | undefined} storage
+ * @param {LookMode} look
+ */
+export const saveLook = (storage, look) => save(storage, LOOK_KEY, look)

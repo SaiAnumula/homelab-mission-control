@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity, Database, LayoutGrid, Monitor, Moon, PanelTop, RefreshCw, ShieldCheck, Sun } from 'lucide-react'
+import { Activity, Database, LayoutGrid, Minus, Monitor, Moon, PanelTop, RefreshCw, ShieldCheck, Sun, Terminal } from 'lucide-react'
 import './chrome.css'
 import overviewStyles from './overview/styles.css?inline'
 import focusStyles from './focus/styles.css?inline'
@@ -9,14 +9,19 @@ import { FocusView } from './focus/FocusView.jsx'
 import { createPoller, deviceStatus } from './polling.js'
 import { appendHistory, createLivePoller } from './live.js'
 import { STORAGE_KEY, applyTheme, describe, nextMode, readPreference, savePreference } from './theme.js'
-import { readView, saveView } from './view.js'
+import { readLook, readView, saveLook, saveView } from './view.js'
 
 // The two layouts reuse class names such as .core, .panel and .plot with different rules,
 // so only the active layout's stylesheet is in the document. chrome.css holds the shared
 // palette and the header and footer, under mc- class names that neither layout uses.
 const views = {
-  overview: { label: 'Overview', Icon: LayoutGrid, View: OverviewView, styles: overviewStyles },
-  focus: { label: 'Focus', Icon: PanelTop, View: FocusView, styles: focusStyles },
+  overview: { label: 'Overview', Icon: LayoutGrid, title: 'All hosts side by side', View: OverviewView, styles: overviewStyles },
+  focus: { label: 'Focus', Icon: PanelTop, title: 'One host in detail', View: FocusView, styles: focusStyles },
+}
+
+const looks = {
+  terminal: { label: 'Terminal', Icon: Terminal, title: 'Colourful terminal style' },
+  clean: { label: 'Clean', Icon: Minus, title: 'Plain neutral style' },
 }
 
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' })
@@ -72,12 +77,15 @@ function ThemeToggle({ mode, onCycle }) {
   </button>
 }
 
-function ViewToggle({ view, onChange }) {
-  return <div className="mc-toggle" role="group" aria-label="Layout">
-    {Object.entries(views).map(([key, { label, Icon }]) =>
-      <button key={key} type="button" aria-pressed={view === key} onClick={() => onChange(key)}
-        title={key === 'overview' ? 'All hosts side by side' : 'One host in detail'}>
-        <Icon size={14} /><span>{label.toUpperCase()}</span>
+/**
+ * @template {string} T
+ * @param {{ label: string, options: Record<T, { label: string, Icon: import('lucide-react').LucideIcon, title: string }>, value: T, onChange: (next: T) => void }} props
+ */
+function Toggle({ label, options, value, onChange }) {
+  return <div className="mc-toggle" role="group" aria-label={label}>
+    {/** @type {Array<[T, { label: string, Icon: import('lucide-react').LucideIcon, title: string }]>} */ (Object.entries(options)).map(([key, option]) =>
+      <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)} title={option.title}>
+        <option.Icon size={14} /><span>{option.label.toUpperCase()}</span>
       </button>)}
   </div>
 }
@@ -137,6 +145,14 @@ function App() {
     saveView(getStorage(), next)
     setView(next)
   }
+  const [look, setLook] = useState(() => readLook(getStorage()))
+  useLayoutEffect(() => {
+    document.documentElement.dataset.look = look
+  }, [look])
+  const changeLook = (/** @type {import('./view.js').LookMode} */ next) => {
+    saveLook(getStorage(), next)
+    setLook(next)
+  }
   const { View } = views[view]
   const stale = Boolean(error)
   const statuses = data.devices.map(device => deviceStatus(device, stale))
@@ -150,11 +166,12 @@ function App() {
     <header className="mc-header">
       <div className="mc-brand">
         <div className="mc-mark"><Activity size={23}/></div>
-        <div><span>SYS::{view.toUpperCase()}</span><h1>mission_control</h1></div>
+        <div><span>{look === 'clean' ? views[view].label.toUpperCase() : `SYS::${view.toUpperCase()}`}</span><h1>{look === 'clean' ? 'Mission Control' : 'mission_control'}</h1></div>
       </div>
       <div className="mc-right">
         {view === 'focus' && count > 1 && <span className="mc-hint">HOST <kbd>←</kbd><kbd>→</kbd></span>}
-        <ViewToggle view={view} onChange={changeView} />
+        <Toggle label="Layout" options={views} value={view} onChange={changeView} />
+        <Toggle label="Style" options={looks} value={look} onChange={changeLook} />
         <div className={`mc-summary${online === count && !stale ? '' : ' mc-warn'}`}>
           <span><i/> {summary}</span><b>{online}<small> / {count} NODES</small></b>
         </div>

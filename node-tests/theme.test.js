@@ -10,7 +10,7 @@ import {
   readPreference,
   savePreference,
 } from '../src/theme.js'
-import { VIEW_KEY, readView, saveView } from '../src/view.js'
+import { LOOK_KEY, VIEW_KEY, readLook, readView, saveLook, saveView } from '../src/view.js'
 
 test('readPreference handles valid, invalid, missing, and throwing storage', () => {
   // Valid storage
@@ -191,4 +191,13 @@ test('layout preference defaults to the overview and survives broken storage', (
   saveView({ setItem: (key, value) => saved.set(key, value) }, 'focus')
   assert.equal(saved.get(VIEW_KEY), 'focus')
   assert.doesNotThrow(() => saveView({ setItem: () => { throw new Error('quota') } }, 'focus'))
+})
+
+test('style preference defaults to the terminal look', () => {
+  assert.equal(readLook({ getItem: key => (key === LOOK_KEY ? 'clean' : null) }), 'clean')
+  for (const value of ['terminal', 'bogus', null]) assert.equal(readLook({ getItem: () => value }), 'terminal')
+  assert.equal(readLook({ getItem: () => { throw new Error('denied') } }), 'terminal')
+  const saved = new Map()
+  saveLook({ setItem: (key, value) => saved.set(key, value) }, 'clean')
+  assert.equal(saved.get(LOOK_KEY), 'clean')
 })

@@ -346,3 +346,14 @@ progress.warning, .warn progress { color: var(--amber); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Clean look: one accent for every host, no glows or accent strips, softer corners. */
+:root[data-look="clean"] .device-card { --accent: var(--mc-cyan); --send: var(--mc-muted); border-radius: 10px; box-shadow: 0 1px 2px light-dark(#1018280d, #0004); }
+:root[data-look="clean"] .device-card::before { content: none; }
+:root[data-look="clean"] :is(.device-icon, .kpis, .status, .live-label, .name span) { border-radius: 6px; }
+:root[data-look="clean"] .kpi { border-radius: 5px; }
+:root[data-look="clean"] .core { border-radius: 4px; }
+:root[data-look="clean"] :is(.status i, .latest) { border-radius: 50%; box-shadow: none; }
+:root[data-look="clean"] .section-title strong,
+:root[data-look="clean"] .io strong,
+:root[data-look="clean"] .panel summary strong { color: var(--text); }
