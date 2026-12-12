@@ -62,6 +62,13 @@ function CpuChart({ values, time }) {
   </div>
 }
 
+// btop-style bar: the colour runs green to red along the whole track, and the fill
+// uncovers it up to the current load.
+function CoreBar({ value }) {
+  const hidden = 100 - Math.max(0, Math.min(100, value))
+  return <span className="core-bar" aria-hidden="true"><i style={{ clipPath: `inset(0 ${hidden}% 0 0)` }} /></span>
+}
+
 function Processor({ specs, usage, live, history }) {
   const cores = live?.cores ?? []
   return <section className={`panel processor cpu ${cores.length ? '' : 'single'}`}>
@@ -84,11 +91,12 @@ function Processor({ specs, usage, live, history }) {
     </div>
     {!!cores.length && <div className="cores">
       <div className="heading"><h3><Activity />Per-core usage</h3><span>{cores.length} logical CPUs</span></div>
-      <div className="core-grid">
-        {cores.map((value, i) => <div key={i} className={`core ${value > 85 ? 'danger' : value > 70 ? 'warn' : ''}`}>
-          <span>{String(i).padStart(2, '0')}</span>
-          <Trace values={history?.cores[i]} label={`Core ${i} history`} />
-          <b>{reading(value)}</b>
+      <div className={`core-grid ${cores.length > 8 ? 'wide' : ''}`}>
+        {cores.map((value, i) => <div key={i} className="core" role="meter" aria-label={`Core ${i}`}
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
+          <span>C{i}</span>
+          <CoreBar value={value} />
+          <b className={value > 85 ? 'danger' : value > 70 ? 'warn' : ''}>{reading(value)}</b>
         </div>)}
       </div>
     </div>}
@@ -140,7 +148,8 @@ function Processes({ processes }) {
   const [sort, setSort] = useState({ key: 'cpu', ascending: false })
   const rows = sortProcesses(processes, sort.key, sort.ascending)
   return <section className="panel processes">
-    <div className="heading"><h3><ListOrdered />Processes</h3><span>Top {rows.length} by CPU</span></div>
+    <div className="heading"><h3><ListOrdered />Processes</h3><span>Top by CPU</span></div>
+    <div className="process-scroll">
     <table aria-label="Top processes">
       <thead><tr><th>PID</th><th>Process</th>{['cpu', 'memory'].map(key => {
         const active = sort.key === key
@@ -151,13 +160,16 @@ function Processes({ processes }) {
           </button>
         </th>
       })}</tr></thead>
-      <tbody>{rows.map(proc => <tr key={proc.pid}>
-        <td>{proc.pid}</td><td>{proc.name}</td>
-        {['cpu', 'memory'].map(key => <td className={key} key={key}>
-          <span><Meter value={proc[key]} />{Number.isFinite(proc[key]) ? `${proc[key].toFixed(1)}%` : '—'}</span>
-        </td>)}
-      </tr>)}</tbody>
+      <tbody>
+        {!rows.length && <tr><td colSpan={4} className="idle">No process used CPU this second</td></tr>}
+        {rows.map(proc => <tr key={proc.pid}>
+          <td>{proc.pid}</td><td title={proc.name}>{proc.name}</td>
+          <td className="cpu"><span><Meter value={proc.cpu} />{proc.cpu.toFixed(1)}%</span></td>
+          <td className="memory"><span>{Number.isFinite(proc.memory) ? `${proc.memory.toFixed(1)}%` : '—'}</span></td>
+        </tr>)}
+      </tbody>
     </table>
+    </div>
   </section>
 }
 
@@ -167,7 +179,7 @@ export function Metrics({ device, usage, live, history }) {
   const gpu = Number.isFinite(usage.gpu) || Number.isFinite(usage.gpu_vram) || device.specs?.vram
   return <>
     <Processor {...props} />
-    <div className={`resources ${processes?.length ? 'with-table' : ''}`}>
+    <div className={`resources ${processes ? 'with-table' : ''}`}>
       <div className="stack capacity">
         <Resource {...props} />
         {gpu ? <Resource gpu {...props} /> : <div className="panel absent"><Gauge size={16} />GPU <span>{device.specs?.gpu || 'N/A'}</span></div>}
@@ -176,7 +188,7 @@ export function Metrics({ device, usage, live, history }) {
         <Throughput {...props} />
         <Throughput disk {...props} />
       </div>
-      {!!processes?.length && <Processes processes={processes} />}
+      {processes && <Processes processes={processes} />}
     </div>
   </>
 }

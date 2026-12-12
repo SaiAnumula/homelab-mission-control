@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { Activity, ArrowDown, ArrowUp, Cpu, HardDrive, ListOrdered } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, ChevronDown, Cpu, HardDrive, ListOrdered } from 'lucide-react'
 import { formatBytes, formatRate } from '../live.js'
 
 function Trace({ values, max, secondary = false }) {
@@ -40,7 +40,7 @@ const metrics = [
   { key: 'net_rx', label: 'Net', title: 'Network traffic' },
 ]
 
-function History({ metric, history, core }) {
+function History({ metric, history, core, open, setOpen }) {
   const { key, title } = metric
   const values = core != null ? history.cores[core] : history[key]
   const label = core != null ? `Core ${core} load` : title
@@ -54,13 +54,14 @@ function History({ metric, history, core }) {
   const end = values.length - 1
   const last = values[end]
   const description = network ? `peak receive ${axis(peak)}, peak send ${axis(sentPeak)}` : `peak ${axis(peak)}`
-  return <div className="history" role="img" aria-label={`${label} history, ${values.length} samples, ${description}`}>
-    <div className="section-title">
+  return <details className="history" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="section-title">
       <strong><Activity size={15}/>{label}<span className="live-label">Live</span></strong>
       {network ? <span className="legend"><span>↓ Receive</span><span>↑ Send</span></span>
         : <span>Peak <code>{axis(peak)}</code></span>}
-    </div>
-    <div className="graph">
+      <ChevronDown size={15} className="chevron"/>
+    </summary>
+    <div className="graph" role="img" aria-label={`${label} history, ${values.length} samples, ${description}`}>
       <div className="scale"><span>{axis(max)}</span><span>{axis(max / 2)}</span><span>0</span></div>
       <div className="plot">
         <Trace values={values} max={max}/>
@@ -75,7 +76,7 @@ function History({ metric, history, core }) {
         <span>Now</span>
       </div>
     </div>
-  </div>
+  </details>
 }
 
 function Cores({ live, core, selectCore }) {
@@ -96,11 +97,16 @@ function Cores({ live, core, selectCore }) {
   </div>
 }
 
+// The agent lists only processes that used CPU since its last sample, so the count
+// changes every second. A fixed-height scroller keeps the card from resizing.
 function Processes({ processes }) {
-  return <table>
-    <caption><strong><ListOrdered size={16}/>Top processes</strong></caption>
+  return <div className="processes">
+    <div className="section-title"><strong><ListOrdered size={16}/>Top processes</strong></div>
+    <div className="process-scroll">
+    <table>
     <thead><tr><th>Process</th><th>PID</th><th>CPU</th><th>Mem</th></tr></thead>
     <tbody>
+      {!processes.length && <tr><td colSpan={4} className="idle">No process used CPU this second</td></tr>}
       {processes.map(proc => <tr key={proc.pid}>
         <th scope="row"><span tabIndex={0} title={proc.name}>{proc.name}</span></th>
         <td>{proc.pid}</td>
@@ -108,12 +114,15 @@ function Processes({ processes }) {
         <td>{Number.isFinite(proc.memory) ? `${proc.memory.toFixed(1)}%` : '—'}</td>
       </tr>)}
     </tbody>
-  </table>
+    </table>
+    </div>
+  </div>
 }
 
 export function DeviceMetrics({ snapshot, live, history }) {
   const [selected, select] = useState(metrics[0])
   const [selectedCore, selectCore] = useState(/** @type {number | null} */ (null))
+  const [historyOpen, setHistoryOpen] = useState(true)
   const core = selectedCore != null && selectedCore < live?.cores.length ? selectedCore : null
   const reading = key => Number.isFinite(live?.[key]) ? live[key] : snapshot[key]
   const rate = key => Number.isFinite(live?.[key]) ? formatRate(live[key]) : snapshot[`${key}_rate`]
@@ -131,7 +140,7 @@ export function DeviceMetrics({ snapshot, live, history }) {
         const values = enabled ? history[key].slice(-30) : []
         const tx = enabled && network ? history.net_tx.slice(-30) : []
         const max = Math.max(network ? 1 : 20, ...values.filter(Number.isFinite), ...tx.filter(Number.isFinite))
-        return <button className="kpi" disabled={!enabled} key={key} onClick={() => { selectCore(null); select(metric) }}
+        return <button className="kpi" disabled={!enabled} key={key} onClick={() => { selectCore(null); select(metric); setHistoryOpen(true) }}
           title={enabled ? `Show ${title.toLowerCase()} history` : title}
           aria-pressed={core == null && current === metric}>
           <span>{label}</span>
@@ -149,8 +158,8 @@ export function DeviceMetrics({ snapshot, live, history }) {
         </button>
       })}
     </div>
-    {current && <History metric={current} history={history} core={core}/>}
-    {!!live?.cores.length && <Cores live={live} core={core} selectCore={selectCore}/>}
+    {current && <History metric={current} history={history} core={core} open={historyOpen} setOpen={setHistoryOpen}/>}
+    {!!live?.cores.length && <Cores live={live} core={core} selectCore={index => { selectCore(index); setHistoryOpen(true) }}/>}
     {(Number.isFinite(live?.memory_used) || Number.isFinite(live?.swap) || Number.isFinite(vram)) &&
       <div className="capacity">
         {Number.isFinite(live?.memory_used) && <span>RAM <code>{formatBytes(live.memory_used)} / {formatBytes(live.memory_total)}</code></span>}
@@ -162,6 +171,6 @@ export function DeviceMetrics({ snapshot, live, history }) {
       <span>Read <code>{rate('disk_read') || '—'}</code></span>
       <span>Write <code>{rate('disk_write') || '—'}</code></span>
     </div>}
-    {!!live?.processes.length && <Processes processes={live.processes}/>}
+    {live && <Processes processes={live.processes}/>}
   </section>
 }

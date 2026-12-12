@@ -32,7 +32,7 @@ button:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 code, time { font-family: var(--mono); color: var(--text); }
 strong { color: var(--text); font-size: 12px; font-weight: 500; }
-.section-title strong, caption strong, .io strong, .panel summary strong {
+.section-title strong, .io strong, .panel summary strong {
   color: var(--cyan);
   font-size: 10px;
   letter-spacing: .1em;
@@ -43,7 +43,7 @@ strong { color: var(--text); font-size: 12px; font-weight: 500; }
 .danger, .critical, .failing, .down, .stopped, .unhealthy { color: var(--red); }
 
 .card-head, .name, .system, .system span, .status, .section-title,
-.section-title strong, .capacity, .io, .io strong, caption strong, .checked,
+.section-title strong, .capacity, .io, .io strong, .checked,
 .notice, .error, .loading {
   display: flex;
   align-items: center;
@@ -177,7 +177,7 @@ h2 { font-size: 16px; font-weight: 500; letter-spacing: -.02em; line-height: 1.2
 .history, .cores { margin: 19px 0; }
 .section-title, .io, .capacity, .checked { justify-content: space-between; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
 .section-title { margin-bottom: 11px; }
-.section-title svg, .io svg, caption svg, .panel svg { color: var(--muted); }
+.section-title svg, .io svg, .panel svg { color: var(--muted); }
 .section-title code { white-space: pre; }
 .legend { display: flex; gap: 12px; }
 .graph {
@@ -238,16 +238,35 @@ h2 { font-size: 16px; font-weight: 500; letter-spacing: -.02em; line-height: 1.2
 .capacity, .io { gap: 6px 12px; font-size: 11.5px; margin: 13px 0; }
 .io { padding-top: 13px; border-top: 1px solid var(--rule); }
 .io code, .capacity code { margin-left: 3px; }
-table { table-layout: fixed; width: 100%; border-collapse: collapse; margin: 17px 0; }
-caption { text-align: left; margin-bottom: 7px; }
-td, th { text-align: right; font-weight: 400; font-size: 12px; padding: 5px 0; }
+details.history > summary { list-style: none; cursor: pointer; }
+details.history > summary::-webkit-details-marker { display: none; }
+details.history > summary:hover strong { color: var(--text); }
+details.history > summary > :nth-child(2) { margin-left: auto; }
+details.history > summary .chevron { color: var(--muted); transition: transform .18s ease; }
+details.history:not([open]) > summary .chevron { transform: rotate(-90deg); }
+details.history:not([open]) { margin-bottom: 8px; }
+.processes { margin: 17px 0; }
+/* About six rows; more scroll, fewer leave space, so the card height never changes. */
+.process-scroll {
+  height: 196px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  border-bottom: 1px solid var(--rule);
+}
+.process-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 0; box-shadow: inset 0 -1px var(--rule); }
+td.idle { text-align: left; color: var(--dim); padding-top: 12px; }
+table { table-layout: fixed; width: 100%; border-collapse: collapse; }
+td, th { text-align: right; font-weight: 400; font-size: 12px; padding: 6px 0; }
 th:first-child { text-align: left; width: 39%; }
 thead th { color: var(--dim); font-size: 9px; letter-spacing: .1em; text-transform: uppercase; border-bottom: 1px solid var(--rule); padding-bottom: 6px; }
 tbody th span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 tbody th span:focus { white-space: normal; overflow-wrap: anywhere; }
-td { font-family: var(--mono); color: var(--muted); font-size: 12px; }
+td { font-family: var(--mono); color: var(--text); font-size: 12px; }
+tbody th { color: var(--text); }
+td:nth-child(2) { color: var(--dim); }
 td:nth-child(3) { color: var(--accent); }
-td progress { width: 7cqw; margin: 0 6px 2px 0; height: 4px; }
+td progress { --track: var(--mc-track-1); width: 7cqw; margin: 0 8px 2px 0; height: 4px; }
 .kpi progress { width: 100%; margin: 4px 0; }
 th:nth-child(3) { width: 23%; }
 tbody tr:hover { background: var(--inset); }

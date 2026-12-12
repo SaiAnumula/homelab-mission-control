@@ -190,24 +190,36 @@ article { grid-template-columns: minmax(0, 1fr) }
   box-shadow: 0 0 10px var(--tone, var(--blue));
 }
 .core-grid {
-  max-height: 460px;
-  overflow-y: auto;
   display: grid;
   flex: 1;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  align-items: center;
-  gap: 7px clamp(12px, 1.7vw, 35px);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: space-evenly;
+  gap: 6px clamp(14px, 1.6vw, 30px);
 }
+.core-grid.wide { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .core {
   display: grid;
-  grid-template-columns: auto 1fr 4ch;
+  grid-template-columns: 3.5ch minmax(0, 1fr) 5ch;
   font: 12px var(--mono);
   align-items: center;
-  gap: 6px;
+  gap: 10px;
 }
-.core span { color: var(--muted) }
+.core span { color: var(--mc-dim) }
 .core b { text-align: right; font-weight: 500 }
-.core .trace { height: 26px; border-bottom: 1px solid var(--rule) }
+/* 20 segments; the fill uses the same mask so its edges line up with the track. */
+.core-bar {
+  --segments: repeating-linear-gradient(90deg, #000 0 calc(5% - 2px), transparent calc(5% - 2px) 5%);
+  position: relative;
+  height: 11px;
+  background: var(--mc-track-1);
+  mask: var(--segments);
+}
+.core-bar i {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--green), var(--gold) 65%, var(--red));
+  transition: clip-path .4s ease;
+}
 .resources, .inventory { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .resources.with-table { grid-template-columns: 1fr 1fr 1.32fr }
 .single { grid-template-columns: minmax(0, 1fr) }
@@ -234,15 +246,24 @@ article { grid-template-columns: minmax(0, 1fr) }
 
 table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 9px; font-size: 13px }
 th, td { text-align: left; padding: 7px 0; overflow-wrap: anywhere }
-th, td:first-child { color: var(--muted); font-weight: 400; font-size: 12px }
+th, td:first-child { color: var(--mc-dim); font-weight: 400; font-size: 12px }
+td:nth-child(2) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.processes { display: flex; flex-direction: column; height: 0; min-height: 100% }
+/* Takes its height from the memory and network columns and scrolls, so the row of
+   panels keeps its size as the number of busy processes changes. */
+.process-scroll { flex: 1; min-height: 0; overflow-y: auto; margin-top: 9px; scrollbar-width: thin; scrollbar-color: var(--rule) transparent }
+.process-scroll table { margin-top: 0 }
+.process-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--panel) }
+td.idle { color: var(--mc-dim); padding-top: 12px }
 th { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--mc-dim) }
 th:first-child { width: 17% }
 th:nth-child(n+3) { width: 24%; text-align: right }
 th button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 0 3px 5px }
 th button:hover, th[aria-sort] { color: var(--blue) }
 td { border-top: 1px solid var(--grid) }
-td span { font: 12px var(--mono); color: var(--tone); display: flex; align-items: center; gap: 6px; justify-content: end }
-td .meter { flex: 1; height: 4px; margin-left: 10px }
+td span { font: 12px var(--mono); color: var(--text); display: flex; align-items: center; gap: 8px; justify-content: end }
+td.cpu span { color: var(--tone) }
+td .meter { flex: 1; height: 4px; margin-left: 10px; background: var(--mc-track-1) }
 /* The workload column takes the height of the storage column and scrolls its rows,
    so a long container list doesn't run past the storage and Btrfs boxes. */
 .workloads { height: 0; min-height: 100%; grid-template-rows: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr) }
@@ -269,13 +290,11 @@ td .meter { flex: 1; height: 4px; margin-left: 10px }
   :root { --gap: 10px; --pad: 14px }
   .host-head { padding: 4px 0 }
   .chart { min-height: 140px }
-  .core .trace { height: 21px }
   .total, .cores, .resource, .throughput { gap: 9px }
   th, td { padding-block: 5px }
 }
 @media (max-width: 1300px) {
   .resources.with-table { grid-template-columns: 1fr 1fr 1.2fr }
-  .core-grid { column-gap: 14px }
   td .meter { display: none }
   .rates { gap: 6px 10px }
   .rates b, .rates { font-size: 12px }
@@ -284,9 +303,9 @@ td .meter { flex: 1; height: 4px; margin-left: 10px }
 }
 @media (max-width: 1100px) {
   .resources.with-table { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .processes { grid-column: 1 / -1 }
+  .processes { grid-column: 1 / -1; height: auto; min-height: 0 }
+  .process-scroll { flex: none; height: 300px }
   td .meter { display: block }
-  .core-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
   .inventory { grid-template-columns: minmax(0, 1fr) }
   .workloads { height: auto; min-height: 0 }
   .workloads .rows { max-height: 420px }
@@ -297,7 +316,6 @@ td .meter { flex: 1; height: 4px; margin-left: 10px }
   .processor { grid-template-columns: minmax(0, 1fr); gap: 18px }
   .processor:not(.single) .total { padding-right: 0; border-right: 0 }
   .cores { padding: 14px 0 0; border-top: 1px solid var(--grid) }
-  .core-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
   .freshness { margin-left: 0 }
 }
 @media (max-width: 680px) {
@@ -318,8 +336,7 @@ td .meter { flex: 1; height: 4px; margin-left: 10px }
   .total strong { font-size: 29px }
   .load { gap: 5px; font-size: 11px }
   .load b { font-size: 11px }
-  .core-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 20px; max-height: none }
-  .core .trace { height: 20px }
+  .core-grid.wide { grid-template-columns: minmax(0, 1fr) }
   .chart { font-size: 10px; min-height: 126px }
   .resources, .resources.with-table { grid-template-columns: minmax(0, 1fr) }
   .drive { grid-template-columns: minmax(0, 1fr) auto; gap: 8px }
@@ -336,7 +353,6 @@ td .meter { flex: 1; height: 4px; margin-left: 10px }
   .previews { gap: 3% }
   .previews span span, .previews b { font-size: 10px }
   .load { width: 100% }
-  .core-grid { column-gap: 10px }
-  .core { font-size: 11px; gap: 3px }
+  .core { font-size: 11px; gap: 6px }
   .axis span:nth-child(even) { display: none }
 }
