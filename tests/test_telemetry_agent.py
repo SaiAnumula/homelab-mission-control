@@ -113,6 +113,27 @@ class StorageTests(unittest.TestCase):
         self.assertEqual((drive["mount"], drive["usage"], drive["usage_status"]), ("/home", 97, "critical"))
         self.assertEqual(drive["used_bytes"], 93_000_000_000)
 
+    @patch.object(telemetry_agent, "drive_health", return_value="healthy")
+    @patch.object(telemetry_agent.shutil, "disk_usage")
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_root_usage_shown_when_no_partition_is_under_pressure(self, run, _which, usage, _health):
+        run.return_value = Completed(json.dumps({"blockdevices": [
+            {"name": "/dev/nvme0n1", "type": "disk", "size": 2_000_000_000_000, "model": "SSD", "mountpoints": [],
+             "children": [{"name": "/dev/nvme0n1p1", "type": "part", "size": 1_000_000_000, "mountpoints": ["/boot/efi"]},
+                          {"name": "/dev/nvme0n1p2", "type": "part", "size": 1_000_000_000_000, "mountpoints": ["/"]},
+                          {"name": "/dev/nvme0n1p3", "type": "part", "size": 999_000_000_000, "mountpoints": ["/home"]}]},
+        ]}), 0)
+        usage.side_effect = lambda mount: {
+            "/boot/efi": Usage(1_000_000_000, 950_000_000, 50_000_000),
+            "/": Usage(1_000_000_000_000, 200_000_000_000, 800_000_000_000),
+            "/home": Usage(999_000_000_000, 500_000_000_000, 499_000_000_000),
+        }[mount]
+
+        drive = telemetry_agent.storage_details()[0]
+
+        self.assertEqual((drive["mount"], drive["usage"], drive["usage_status"]), ("/", 20, "ok"))
+
     @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100_000_000_000, 90_000_000_000, 10_000_000_000))
     @patch.object(telemetry_agent.shutil, "which", return_value=None)
     def test_lsblk_fallback_drive_still_carries_usage_status(self, _which, _usage):

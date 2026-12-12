@@ -352,6 +352,13 @@ def disk_usage_status(usage):
     return "ok"
 
 
+PRESSURE_RANK = {None: -1, "ok": 0, "warning": 1, "critical": 2}
+
+
+def _is_boot_mount(mount):
+    return mount in ("/boot", "/efi") or mount.startswith("/boot/")
+
+
 def storage_details():
     """Return physical disks, with the root filesystem's disk listed first."""
     if not shutil.which("lsblk"):
@@ -394,19 +401,24 @@ def storage_details():
     health = collect_drive_health(candidate_drives)
     drives = []
     for candidate in candidate_drives:
-        used = usage = None
-        # Every partition counts: a full /home must not hide behind a roomy /.
+        measured = []
         for mount in candidate["mountpoints"]:
             try:
                 totals = shutil.disk_usage(mount)
             except OSError:
                 continue
-            mount_usage = round(100 * totals.used / totals.total) if totals.total else 0
-            if usage is None or mount_usage > usage:
-                used, usage, candidate["mount"] = totals.used, mount_usage, mount
-        candidate["used_bytes"] = used
-        candidate["usage"] = usage
-        candidate["usage_status"] = disk_usage_status(usage)
+            usage = round(100 * totals.used / totals.total) if totals.total else 0
+            measured.append((mount, totals.used, usage, disk_usage_status(usage)))
+        # Small fixed-size boot partitions sit near full by design; skip them
+        # unless they are all the disk has.
+        measured = [m for m in measured if not _is_boot_mount(m[0])] or measured
+        # Show the main mount unless another partition is under more pressure:
+        # a full /home must not hide behind a roomy /.
+        shown = measured[0] if measured else (candidate["mount"], None, None, None)
+        for entry in measured[1:]:
+            if PRESSURE_RANK[entry[3]] > PRESSURE_RANK[shown[3]]:
+                shown = entry
+        candidate["mount"], candidate["used_bytes"], candidate["usage"], candidate["usage_status"] = shown
         candidate["health"] = health.get(candidate["device"], "unavailable")
         drives.append({
             "name": candidate["name"], "device": candidate["device"], "model": candidate["model"],
