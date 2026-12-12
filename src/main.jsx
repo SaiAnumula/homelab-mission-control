@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity, Box, ChevronDown, Cpu, Database, Gamepad2, Gauge, HardDrive, Laptop, Layers, MemoryStick, Monitor, Moon, RefreshCw, Server, ShieldCheck, Sun, Thermometer, Wifi, WifiOff } from 'lucide-react'
+import { Activity, Box, ChevronDown, Cpu, ListOrdered, Database, Gamepad2, Gauge, HardDrive, Laptop, Layers, MemoryStick, Monitor, Moon, RefreshCw, Server, ShieldCheck, Sun, Thermometer, Wifi, WifiOff } from 'lucide-react'
 import './styles.css'
 import { createPoller, deviceStatus, driveUsageStatus } from './polling.js'
+import { appendHistory, createLivePoller, formatBytes, formatRate } from './live.js'
 import { STORAGE_KEY, applyTheme, describe, nextMode, readPreference, savePreference } from './theme.js'
 
 const icons = { pc: Cpu, server: Server, laptop: Laptop }
@@ -142,10 +143,108 @@ function BtrfsDetails({ mounts }) {
   </details>
 }
 
-function DeviceCard({ device, index, stale }) {
+function levelOf(value) {
+  return value > 85 ? 'danger' : value > 70 ? 'warn' : ''
+}
+
+/** A filled history graph; values outside 0..max are clamped and gaps break the line. */
+function Sparkline({ values = [], max = 100, tone = 'cyan', label, length = 120 }) {
+  const top = Math.max(max, 1)
+  const step = 120 / Math.max(length - 1, 1)
+  const offset = 120 - step * (values.length - 1)
+  const points = values.map((value, index) => Number.isFinite(value)
+    ? `${(offset + index * step).toFixed(2)},${(32 - 30 * Math.min(1, Math.max(0, value / top))).toFixed(2)}`
+    : null)
+  const segments = []
+  let current = []
+  for (const point of points) {
+    if (point) current.push(point)
+    else if (current.length) { segments.push(current); current = [] }
+  }
+  if (current.length) segments.push(current)
+  return <svg className={`sparkline ${tone}`} viewBox="0 0 120 32" preserveAspectRatio="none" role="img" aria-label={label}>
+    {segments.map(segment => {
+      const first = segment[0].split(',')[0], last = segment[segment.length - 1].split(',')[0]
+      return <g key={first}>
+        <path className="area" d={`M${first},32 L${segment.join(' L')} L${last},32 Z`} />
+        <polyline className="line" points={segment.join(' ')} />
+      </g>
+    })}
+  </svg>
+}
+
+function CoreGrid({ cores, history }) {
+  return <div className="core-grid" style={/** @type {import('react').CSSProperties} */ ({ '--core-rows': Math.ceil(cores.length / (cores.length > 8 ? 2 : 1)) })}>
+    {cores.map((value, index) => <div className="core" key={index} title={`Core ${index}: ${value}%`}>
+      <small>C{index}</small>
+      <Sparkline values={history?.[index]} tone={levelOf(value) || 'green'} label={`Core ${index} history`} length={30} />
+      <div className="core-track"><i className={levelOf(value)} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} /></div>
+      <b>{value}%</b>
+    </div>)}
+  </div>
+}
+
+function LivePanel({ live, history }) {
+  const netMax = Math.max(1, ...(history?.net_rx || []).filter(Number.isFinite), ...(history?.net_tx || []).filter(Number.isFinite))
+  return <section className="live-panel" aria-label="Live telemetry">
+    <div className="section-title">
+      <span><Activity size={14} /> CPU · LIVE</span>
+      <small>{live.load ? `LOAD ${live.load.map(value => value.toFixed(2)).join(' ')}` : ''}{Number.isFinite(live.temperature) ? ` · ${live.temperature}°C` : ''}</small>
+    </div>
+    <div className="live-graph">
+      <Sparkline values={history?.cpu} tone={levelOf(live.cpu) || 'cyan'} label="CPU history" />
+      <strong>{Number.isFinite(live.cpu) ? `${live.cpu}%` : 'N/A'}</strong>
+    </div>
+    {live.cores.length > 0 && <CoreGrid cores={live.cores} history={history?.cores} />}
+    <div className="live-pair">
+      <div>
+        <div className="section-title"><span><MemoryStick size={14} /> MEMORY</span><small>{formatBytes(live.memory_used)} / {formatBytes(live.memory_total)}{Number.isFinite(live.swap) ? ` · SWAP ${live.swap}%` : ''}</small></div>
+        <Sparkline values={history?.memory} tone={levelOf(live.memory) || 'purple'} label="Memory history" />
+      </div>
+      <div>
+        <div className="section-title"><span><Wifi size={14} /> NETWORK</span><small>↓ {formatRate(live.net_rx)} ↑ {formatRate(live.net_tx)}</small></div>
+        <div className="stacked-graph">
+          <Sparkline values={history?.net_rx} max={netMax} tone="green" label="Network receive history" />
+          <Sparkline values={history?.net_tx} max={netMax} tone="amber" label="Network transmit history" />
+        </div>
+      </div>
+    </div>
+    {live.processes.length > 0 && <div className="process-table">
+      <div className="section-title"><span><ListOrdered size={14} /> TOP PROCESSES</span><small>CPU · MEM</small></div>
+      {live.processes.map(proc => <div className="process-row" key={proc.pid}>
+        <span className="pid">{proc.pid}</span>
+        <b><TooltipText>{proc.name}</TooltipText></b>
+        <div className="core-track"><i className={levelOf(proc.cpu)} style={{ width: `${Math.min(100, proc.cpu)}%` }} /></div>
+        <em>{proc.cpu.toFixed(1)}%</em>
+        <em>{Number.isFinite(proc.memory) ? `${proc.memory.toFixed(1)}%` : '—'}</em>
+      </div>)}
+    </div>}
+  </section>
+}
+
+/** Live values replace the ten-second snapshot wherever both exist. */
+function mergeUsage(usage, live) {
+  if (!live) return usage
+  const pick = (key, fallback) => Number.isFinite(live[key]) ? live[key] : fallback
+  return {
+    ...usage,
+    cpu: pick('cpu', usage.cpu),
+    memory: pick('memory', usage.memory),
+    gpu: pick('gpu', usage.gpu),
+    gpu_vram: pick('gpu_vram', usage.gpu_vram),
+    temperature: pick('temperature', usage.temperature),
+    net_rx_rate: formatRate(live.net_rx),
+    net_tx_rate: formatRate(live.net_tx),
+    disk_read_rate: formatRate(live.disk_read),
+    disk_write_rate: formatRate(live.disk_write),
+  }
+}
+
+function DeviceCard({ device, index, stale, live, history }) {
   const status = deviceStatus(device, stale)
   const Icon = icons[device.type] || Server
-  const usage = device.usage || {}
+  const fresh = live && status !== 'down' ? live : null
+  const usage = mergeUsage(device.usage || {}, fresh)
   const drives = device.drives || []
   const dockerError = device.docker_status === 'error'
   return <article className={`device-card accent-${device.accent || 'green'}`} style={/** @type {import('react').CSSProperties} */ ({ '--delay': `${index * 70}ms` })}>
@@ -184,6 +283,7 @@ function DeviceCard({ device, index, stale }) {
       />
       {Number.isFinite(usage.temperature) && <Meter label="THERMAL" value={usage.temperature} Icon={Thermometer} unit="°C" />}
     </div>
+    {fresh && <LivePanel live={fresh} history={history} />}
     {(usage.net_rx_rate || usage.net_tx_rate || usage.disk_read_rate || usage.disk_write_rate) && (
       <div className="io-grid">
         <div className="io-item" title="Network Throughput">
@@ -298,6 +398,20 @@ function App() {
   const [error, setError] = useState('')
   const [pollDelay, setPollDelay] = useState(10000)
   const poller = useRef(/** @type {ReturnType<typeof createPoller> | null} */ (null))
+  const [live, setLive] = useState(/** @type {Record<string, any>} */ ({}))
+  const [history, setHistory] = useState(/** @type {Record<string, any>} */ ({}))
+  useEffect(() => {
+    const livePoller = createLivePoller({
+      onData: data => { setLive(data.devices); setHistory(previous => appendHistory(previous, data.devices)) },
+      // Without live data the cards fall back to the ten-second snapshot.
+      onError: () => setLive({}),
+      visible: () => document.visibilityState === 'visible',
+    })
+    livePoller.resume()
+    const onVisibility = () => { if (document.visibilityState === 'visible') livePoller.resume() }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => { document.removeEventListener('visibilitychange', onVisibility); livePoller.stop() }
+  }, [])
   useEffect(() => {
     const active = createPoller({
       onData: next => { setData(next); setError('') },
@@ -334,9 +448,9 @@ function App() {
     {error && <div className="error" role="alert">{error}</div>}
     {loading && !data.devices.length ? <div className="loading"><Activity/> Establishing telemetry link…</div> : <section className="device-grid" aria-busy={loading}>
       {!loading && !error && !data.devices.length && <div className="loading">No devices configured. Add nodes to your local configuration.</div>}
-      {data.devices.map((device, i) => <DeviceCard device={device} index={i} stale={stale} key={device.id}/>) }
+      {data.devices.map((device, i) => <DeviceCard device={device} index={i} stale={stale} live={live[device.id]} history={history[device.id]} key={device.id}/>) }
     </section>}
-    <footer><span><ShieldCheck size={14}/> SECURE LOCAL TELEMETRY</span><span>{error || data.devices.some(d => ['stale', 'down'].includes(deviceStatus(d))) ? 'RECOVERY VIEW' : 'TELEMETRY'} · {pollDelay / 1000}S</span><span><Database size={14}/> {data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString() : 'WAITING'}</span></footer>
+    <footer><span><ShieldCheck size={14}/> SECURE LOCAL TELEMETRY</span><span>{error || data.devices.some(d => ['stale', 'down'].includes(deviceStatus(d))) ? 'RECOVERY VIEW' : 'TELEMETRY'} · {pollDelay / 1000}S{Object.values(live).some(Boolean) && ' · LIVE 1S'}</span><span><Database size={14}/> {data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString() : 'WAITING'}</span></footer>
     <ThemeToggle mode={themeMode} onCycle={cycleTheme} />
   </main>
 }

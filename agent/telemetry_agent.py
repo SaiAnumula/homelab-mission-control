@@ -112,7 +112,8 @@ def cpu_usage():
     return round(100 * (1 - ((idle - previous[2]) / elapsed))) if elapsed > 0 else 0
 
 
-def memory():
+def meminfo():
+    """Return /proc/meminfo values in bytes."""
     values = {}
     for line in read("/proc/meminfo").splitlines():
         if ":" not in line:
@@ -121,6 +122,11 @@ def memory():
         parts = value.strip().split()
         if parts and parts[0].isdigit():
             values[key] = int(parts[0]) * 1024
+    return values
+
+
+def memory():
+    values = meminfo()
     total = values.get("MemTotal", 0)
     available = values.get("MemAvailable", 0)
     used_pct = round(100 * (total - available) / total) if total else 0
@@ -189,6 +195,11 @@ def gpu_details():
                     break
         except (OSError, subprocess.TimeoutExpired):
             pass
+    return configured_name or model, gpu_load()
+
+
+def gpu_load():
+    """Return GPU busy percent from sysfs or nvidia-smi, or None."""
     load = None
     for metric in Path("/sys/class/drm").glob("card[0-9]*/device/gpu_busy_percent"):
         try:
@@ -211,7 +222,7 @@ def gpu_details():
                 load = round(float(value))
         except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
             pass
-    return configured_name or model, load
+    return load
 
 
 def gpu_vram():
@@ -807,6 +818,164 @@ def monitored_services():
         return [service for service in pool.map(check, names) if service is not None]
 
 
+LIVE_TTL_SECONDS = 0.75
+MAX_LIVE_PROCESSES = 8
+
+
+def parse_proc_stat(text):
+    """Return {"cpu": (total, idle), "cpu0": ...} jiffy counters from /proc/stat."""
+    counters = {}
+    for line in text.splitlines():
+        if not line.startswith("cpu"):
+            continue
+        parts = line.split()
+        # user..steal only: guest time is already counted inside user.
+        fields = [int(value) for value in parts[1:9] if value.isdigit()]
+        if len(fields) >= 4:
+            counters[parts[0]] = (sum(fields), fields[3] + (fields[4] if len(fields) > 4 else 0))
+    return counters
+
+
+def busy_percent(before, after):
+    total = after[0] - before[0]
+    idle = after[1] - before[1]
+    return round(min(100, max(0, 100 * (1 - idle / total)))) if total > 0 else 0
+
+
+def sample_processes():
+    """Return {pid: (name, cpu_jiffies, rss_pages)} for every readable process."""
+    processes = {}
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return processes
+    for pid in entries:
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as handle:
+                raw = handle.read().decode(errors="replace")
+        except OSError:
+            continue
+        # The command name may itself contain spaces and parentheses.
+        start, end = raw.find("("), raw.rfind(")")
+        fields = raw[end + 2:].split() if 0 <= start < end else []
+        if len(fields) < 22:
+            continue
+        try:
+            processes[int(pid)] = (raw[start + 1:end], int(fields[11]) + int(fields[12]), int(fields[21]))
+        except ValueError:
+            continue
+    return processes
+
+
+def load_average():
+    parts = read("/proc/loadavg").split()[:3]
+    try:
+        return [float(value) for value in parts] if len(parts) == 3 else None
+    except ValueError:
+        return None
+
+
+def top_processes(previous, current, total_jiffies, memory_total, page_size):
+    """Rank processes by CPU share of the whole machine since the previous sample."""
+    ranked = []
+    if total_jiffies <= 0:
+        return ranked
+    for pid, (name, jiffies, rss) in current.items():
+        before = previous.get(pid)
+        # A reused PID under another name is a different process.
+        if before is None or before[0] != name or jiffies <= before[1]:
+            continue
+        ranked.append({
+            "pid": pid,
+            "name": name[:64],
+            "cpu": round(100 * (jiffies - before[1]) / total_jiffies, 1),
+            "memory": round(100 * rss * page_size / memory_total, 1) if memory_total else None,
+        })
+    ranked.sort(key=lambda item: item["cpu"], reverse=True)
+    return ranked[:MAX_LIVE_PROCESSES]
+
+
+def live_sample(clock=time.monotonic):
+    return {
+        "at": clock(),
+        "cpu": parse_proc_stat(read("/proc/stat")),
+        "processes": sample_processes(),
+        "net": sample_net_bytes(),
+        "disk": sample_disk_bytes(),
+    }
+
+
+def live_payload(previous, current):
+    elapsed = current["at"] - previous["at"]
+    cpu_before, cpu_after = previous["cpu"], current["cpu"]
+    core_names = sorted((name for name in cpu_after if name != "cpu" and name in cpu_before),
+                        key=lambda name: int(name[3:]) if name[3:].isdigit() else 0)
+    has_total = "cpu" in cpu_before and "cpu" in cpu_after
+    total_jiffies = cpu_after["cpu"][0] - cpu_before["cpu"][0] if has_total else 0
+    mem = meminfo()
+    memory_total = mem.get("MemTotal", 0)
+    memory_used = memory_total - mem.get("MemAvailable", 0) if memory_total else None
+    swap_total = mem.get("SwapTotal", 0)
+    vram_used, vram_total = gpu_vram()
+
+    def rate(key, index):
+        return max(0, round((current[key][index] - previous[key][index]) / elapsed)) if elapsed > 0 else 0
+
+    return {
+        "online": True,
+        "collectedAt": datetime.now(timezone.utc).isoformat(),
+        "cpu": busy_percent(cpu_before["cpu"], cpu_after["cpu"]) if has_total else None,
+        "cores": [busy_percent(cpu_before[name], cpu_after[name]) for name in core_names],
+        "load": load_average(),
+        "memory": round(100 * memory_used / memory_total) if memory_total else None,
+        "memory_used": memory_used,
+        "memory_total": memory_total or None,
+        "swap": round(100 * (swap_total - mem.get("SwapFree", 0)) / swap_total) if swap_total else None,
+        "gpu": gpu_load(),
+        "gpu_vram": round(100 * vram_used / vram_total) if vram_total else None,
+        "temperature": system_temperature(),
+        "net_rx": rate("net", 0),
+        "net_tx": rate("net", 1),
+        "disk_read": rate("disk", 0),
+        "disk_write": rate("disk", 1),
+        "processes": top_processes(previous["processes"], current["processes"], total_jiffies,
+                                   memory_total, os.sysconf("SC_PAGE_SIZE")),
+    }
+
+
+class LiveSampler:
+    """Fast metrics as rates since the previous round, shared by every client."""
+    def __init__(self, sample=live_sample, clock=time.monotonic, sleep=time.sleep):
+        self._lock = threading.Lock()
+        self._sample = sample
+        self._clock = clock
+        self._sleep = sleep
+        self._previous = None
+        self._payload = None
+        self._expires = 0
+
+    def get(self):
+        with self._lock:
+            if self._payload is not None and self._clock() < self._expires:
+                return self._payload
+            try:
+                current = self._sample()
+                previous = self._previous
+                # Without a recent baseline, take a short one so the first answer has real rates.
+                if previous is None or not 0.2 <= current["at"] - previous["at"] <= 30:
+                    previous = current
+                    self._sleep(0.25)
+                    current = self._sample()
+                self._previous = current
+                self._payload = (live_payload(previous, current), 200)
+            except Exception:
+                self._payload = ({"online": False, "error": "Live telemetry unavailable"}, 503)
+            self._expires = self._clock() + LIVE_TTL_SECONDS
+            return self._payload
+
+
 def stats():
     total_memory, memory_pct = memory()
     drives = storage_details()
@@ -894,15 +1063,21 @@ class StatsCache:
 
 
 STATS_CACHE = StatsCache()
+LIVE_SAMPLER = LiveSampler()
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path.rstrip("/") or "/"
-        if path not in ("/api/agent/stats", "/api/health"):
+        routes = {
+            "/api/health": lambda: ({"ok": True}, 200),
+            "/api/agent/stats": STATS_CACHE.get,
+            "/api/agent/live": LIVE_SAMPLER.get,
+        }
+        if path not in routes:
             self.send_error(404)
             return
-        payload, status = ({"ok": True}, 200) if path == "/api/health" else STATS_CACHE.get()
+        payload, status = routes[path]()
         body = json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")

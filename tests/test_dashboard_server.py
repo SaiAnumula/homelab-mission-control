@@ -3,8 +3,8 @@ from tests import safety  # noqa: F401; deny live I/O in targeted test runs
 import io
 import socket
 import unittest
-from urllib.error import URLError
-from unittest.mock import patch
+from urllib.error import HTTPError, URLError
+from unittest.mock import Mock, patch
 
 from deploy import dashboard_server
 
@@ -180,3 +180,55 @@ class DashboardHandlerRoutingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveTelemetryTests(unittest.TestCase):
+    LIVE = {"online": True, "cpu": 40, "cores": [10, 70], "load": [1.5, 1, 0.5], "memory": 50,
+            "net_rx": 100, "processes": [{"pid": 7, "name": "game", "cpu": 30.5, "memory": 2.0, "cmdline": "secret"}],
+            "endpoint": "http://private.example", "collectedAt": "fixture"}
+
+    def test_validate_live_keeps_only_public_fields(self):
+        clean = dashboard_server.validate_live(self.LIVE)
+        self.assertNotIn("endpoint", clean)
+        self.assertEqual(clean["processes"], [{"pid": 7, "name": "game", "cpu": 30.5, "memory": 2.0}])
+        self.assertEqual((clean["cpu"], clean["cores"], clean["gpu"]), (40, [10, 70], None))
+
+    def test_validate_live_rejects_malformed_payloads(self):
+        for bad in ({**self.LIVE, "cpu": "40"}, {**self.LIVE, "cpu": True}, {**self.LIVE, "cores": [1, None]},
+                    {**self.LIVE, "cores": [0] * 2000}, {**self.LIVE, "load": [1, 2, 3, 4]},
+                    {**self.LIVE, "processes": [{"pid": "7", "name": "x", "cpu": 1}]}, {**self.LIVE, "online": False}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                dashboard_server.validate_live(bad)
+
+    def test_old_agents_are_marked_unsupported_on_404(self):
+        error = HTTPError("http://node.example/api/agent/live", 404, "Not Found", None, None)
+        self.addCleanup(error.close)
+        with patch.object(dashboard_server, "open_endpoint", side_effect=error), \
+                self.assertRaises(dashboard_server.LiveUnsupported):
+            dashboard_server.fetch_live({"id": "old", "endpoint": "http://node.example"})
+
+    def test_monitor_shares_rounds_and_backs_off_failing_devices(self):
+        clock = Mock(return_value=100.0)
+        calls = []
+
+        def fetch(device):
+            calls.append(device["id"])
+            if device["id"] == "old":
+                raise dashboard_server.LiveUnsupported()
+            if device["id"] == "flaky" and len(calls) > 3:
+                raise OSError("private endpoint")
+            return {"cpu": 1}
+
+        devices = [{"id": "pc", "endpoint": "a"}, {"id": "old", "endpoint": "b"}, {"id": "flaky", "endpoint": "c"}]
+        monitor = dashboard_server.LiveMonitor(fetch=fetch, now=clock)
+        first = monitor.get(devices)["devices"]
+        self.assertEqual(first, {"pc": {"cpu": 1}, "old": None, "flaky": {"cpu": 1}})
+        monitor.get(devices)
+        self.assertEqual(len(calls), 3)
+        clock.return_value = 101.0
+        second = monitor.get(devices)["devices"]
+        self.assertEqual(sorted(calls[3:]), ["flaky", "pc"])
+        self.assertEqual(second["flaky"], {"cpu": 1}, "A recent reading survives one failed round")
+        clock.return_value = 106.5
+        self.assertIsNone(monitor.get(devices)["devices"]["flaky"])
+        self.assertNotIn("old", calls[3:], "Unsupported agents wait out their longer retry")

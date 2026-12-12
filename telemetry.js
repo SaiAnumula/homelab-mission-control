@@ -151,7 +151,7 @@ export async function fetchTelemetry(url, { fetchFn = fetch, timeouts = [4000, 3
   for (let attempt = 0; attempt < timeouts.length; attempt++) {
     try {
       const response = await fetchFn(url, { signal: timeoutSignal(timeouts[attempt]), redirect: 'error', headers })
-      if (!response.ok) throw new Error('Telemetry unavailable')
+      if (!response.ok) throw Object.assign(new Error('Telemetry unavailable'), { status: response.status })
       return await readJson(response, maxBytes)
     } catch (caught) {
       error = caught
@@ -160,6 +160,70 @@ export async function fetchTelemetry(url, { fetchFn = fetch, timeouts = [4000, 3
     }
   }
   throw error
+}
+
+// Fast metrics, mirroring validate_live in deploy/dashboard_server.py.
+export const LIVE_NUMBER_FIELDS = ['cpu', 'memory', 'memory_used', 'memory_total', 'swap', 'gpu', 'gpu_vram', 'temperature', 'net_rx', 'net_tx', 'disk_read', 'disk_write']
+const finite = value => typeof value === 'number' && Number.isFinite(value)
+export function validateLive(live) {
+  if (!object(live) || live.online !== true) throw new Error('Invalid live telemetry')
+  const clean = {}
+  for (const key of LIVE_NUMBER_FIELDS) {
+    if (live[key] != null && !finite(live[key])) throw new Error('Invalid live telemetry')
+    clean[key] = live[key] ?? null
+  }
+  const cores = live.cores ?? []
+  if (!Array.isArray(cores) || cores.length > 1024 || !cores.every(finite)) throw new Error('Invalid live telemetry')
+  const load = live.load ?? null
+  if (load !== null && (!Array.isArray(load) || load.length > 3 || !load.every(finite))) throw new Error('Invalid live telemetry')
+  const processes = live.processes ?? []
+  if (!Array.isArray(processes) || processes.length > 16) throw new Error('Invalid live telemetry')
+  clean.processes = processes.map(item => {
+    if (!object(item) || !Number.isInteger(item.pid) || typeof item.name !== 'string' || !finite(item.cpu) || (item.memory != null && !finite(item.memory))) throw new Error('Invalid live telemetry')
+    return { pid: item.pid, name: item.name.slice(0, 64), cpu: item.cpu, memory: item.memory ?? null }
+  })
+  if (live.collectedAt != null && typeof live.collectedAt !== 'string') throw new Error('Invalid live telemetry')
+  return { ...clean, cores, load, collectedAt: live.collectedAt ?? null }
+}
+
+/** Fetch fast metrics only while browsers ask; failed devices sit out a few rounds. */
+export function createLiveMonitor({ collect, now = () => performance.now(), ttl = 900, retryMs = 5000, unsupportedRetryMs = 60000, keepMs = 5000 }) {
+  let entries = new Map(), cached, expires = 0, pending
+  const round = async devices => {
+    const next = new Map()
+    devices.forEach((device, index) => {
+      let entry = entries.get(device.id)
+      if (!entry || entry.device.endpoint !== device.endpoint) entry = { live: null, at: null, retryAt: 0 }
+      next.set(device.id, { ...entry, device, index })
+    })
+    entries = next
+    const start = now()
+    await Promise.all([...entries.values()].filter(entry => entry.retryAt <= start).map(async entry => {
+      try {
+        entry.live = validateLive(await collect(entry.device, entry.index))
+        entry.at = now()
+        entry.retryAt = 0
+      } catch (error) {
+        // Agents that predate /api/agent/live answer 404.
+        entry.retryAt = now() + (error?.status === 404 ? unsupportedRetryMs : retryMs)
+      }
+    }))
+    const finished = now()
+    cached = {
+      devices: Object.fromEntries([...entries].map(([id, entry]) => [id, entry.at !== null && finished - entry.at <= keepMs ? entry.live : null])),
+      updatedAt: new Date().toISOString(),
+    }
+    expires = finished + ttl
+    return cached
+  }
+  return {
+    get(devices) {
+      if (pending) return pending
+      if (cached && now() < expires) return Promise.resolve(cached)
+      pending = round(validateDevices(devices)).finally(() => { pending = undefined })
+      return pending
+    },
+  }
 }
 
 export const DOCKER_PROBE_TIMEOUT_MS = 4000

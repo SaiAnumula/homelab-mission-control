@@ -57,6 +57,16 @@ DOWN_AFTER_SECONDS = 10
 DEVICE_RELOAD_SECONDS = 30
 MAX_RESPONSE_BYTES = 1024 * 1024
 PUBLIC_DEVICE_FIELDS = ("id", "name", "label", "type", "accent")
+LIVE_TTL_SECONDS = 0.9
+LIVE_TIMEOUT_SECONDS = 1.5
+# Failed devices sit out a few rounds; agents without /api/agent/live sit out longer.
+LIVE_RETRY_SECONDS = 5
+LIVE_UNSUPPORTED_RETRY_SECONDS = 60
+LIVE_KEEP_SECONDS = 5
+MAX_LIVE_CORES = 1024
+MAX_LIVE_PROCESSES = 16
+LIVE_NUMBER_FIELDS = ("cpu", "memory", "memory_used", "memory_total", "swap", "gpu", "gpu_vram",
+                      "temperature", "net_rx", "net_tx", "disk_read", "disk_write")
 TELEMETRY_FIELDS = ("online", "os", "uptime", "specs", "usage", "drives", "containers", "services", "btrfs", "error", "docker_status", "collectedAt", "agent_hash")
 
 
@@ -241,15 +251,17 @@ def read_stats(request, timeout):
     return validate_stats(json.loads(body, parse_constant=reject_constant))
 
 
+def agent_base(device):
+    endpoint = (device.get("endpoint") or "").strip().rstrip("/")
+    if endpoint == "local":
+        return f"http://127.0.0.1:{os.environ.get('MISSION_CONTROL_PORT', '4242')}"
+    return endpoint
+
+
 def fetch_device(device):
-    raw_endpoint = (device.get("endpoint") or "").strip().rstrip("/")
-    if not raw_endpoint:
+    endpoint = agent_base(device)
+    if not endpoint:
         return failed_device(device, "Endpoint not configured")
-    if raw_endpoint == "local":
-        agent_port = os.environ.get("MISSION_CONTROL_PORT", "4242")
-        endpoint = f"http://127.0.0.1:{agent_port}"
-    else:
-        endpoint = raw_endpoint
     try:
         request = urllib.request.Request(f"{endpoint}/api/agent/stats")
         try:
@@ -275,9 +287,7 @@ def load_devices():
 
 
 def check_health(device):
-    endpoint = device.get("endpoint", "").strip().rstrip("/")
-    if endpoint == "local":
-        endpoint = f"http://127.0.0.1:{os.environ.get('MISSION_CONTROL_PORT', '4242')}"
+    endpoint = agent_base(device)
     if not endpoint:
         return False
     try:
@@ -452,6 +462,116 @@ class DeviceMonitor:
 DEVICE_MONITOR = DeviceMonitor(load=load_devices)
 
 
+def is_number(value):
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def validate_live(live):
+    """Keep only the expected fast-metric fields, rejecting anything malformed."""
+    if not isinstance(live, dict) or live.get("online") is not True:
+        raise ValueError("Invalid live telemetry: expected an online object")
+    for key in LIVE_NUMBER_FIELDS:
+        if live.get(key) is not None and not is_number(live[key]):
+            raise ValueError(f"Invalid live telemetry: {key} must be a finite number or null")
+    cores = live.get("cores", [])
+    if not isinstance(cores, list) or len(cores) > MAX_LIVE_CORES or not all(map(is_number, cores)):
+        raise ValueError("Invalid live telemetry: cores must be a bounded array of numbers")
+    load = live.get("load")
+    if load is not None and (not isinstance(load, list) or len(load) > 3 or not all(map(is_number, load))):
+        raise ValueError("Invalid live telemetry: load must be up to three numbers or null")
+    processes = live.get("processes", [])
+    if not isinstance(processes, list) or len(processes) > MAX_LIVE_PROCESSES:
+        raise ValueError("Invalid live telemetry: processes must be a bounded array")
+    clean_processes = []
+    for item in processes:
+        if (not isinstance(item, dict) or not isinstance(item.get("pid"), int) or isinstance(item.get("pid"), bool)
+                or not isinstance(item.get("name"), str) or not is_number(item.get("cpu"))
+                or (item.get("memory") is not None and not is_number(item["memory"]))):
+            raise ValueError("Invalid live telemetry: malformed process entry")
+        clean_processes.append({"pid": item["pid"], "name": item["name"][:64],
+                                "cpu": item["cpu"], "memory": item.get("memory")})
+    collected = live.get("collectedAt")
+    if collected is not None and not isinstance(collected, str):
+        raise ValueError("Invalid live telemetry: collectedAt must be a string")
+    clean = {key: live.get(key) for key in LIVE_NUMBER_FIELDS}
+    clean.update(cores=cores, load=load, processes=clean_processes, collectedAt=collected)
+    return clean
+
+
+class LiveUnsupported(Exception):
+    """The agent predates /api/agent/live."""
+
+
+def fetch_live(device):
+    endpoint = agent_base(device)
+    if not endpoint:
+        raise LiveUnsupported()
+    try:
+        with open_endpoint(f"{endpoint}/api/agent/live", timeout=LIVE_TIMEOUT_SECONDS) as response:
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise LiveUnsupported() from error
+        raise
+    if len(body) > MAX_RESPONSE_BYTES:
+        raise ValueError("Live telemetry response exceeds size limit")
+    return validate_live(json.loads(body, parse_constant=reject_constant))
+
+
+class LiveMonitor:
+    """Fast metrics fetched only while browsers ask, shared across clients."""
+    def __init__(self, fetch=fetch_live, now=time.monotonic):
+        self._lock = threading.Lock()
+        self._fetch = fetch
+        self._now = now
+        self._entries = {}
+        self._payload = None
+        self._expires = 0
+
+    def _poll(self, entry):
+        try:
+            return "ok", self._fetch(entry["device"])
+        except LiveUnsupported:
+            return "unsupported", None
+        except Exception:
+            return "failed", None
+
+    def get(self, devices):
+        with self._lock:
+            now = self._now()
+            if self._payload is not None and now < self._expires:
+                return self._payload
+            entries = {}
+            for device in devices:
+                entry = self._entries.get(device["id"])
+                if entry is None or entry["device"].get("endpoint") != device.get("endpoint"):
+                    entry = {"device": device, "live": None, "at": None, "retry_at": 0}
+                entry["device"] = device
+                entries[device["id"]] = entry
+            self._entries = entries
+            due = [entry for entry in entries.values() if entry["retry_at"] <= now]
+            if due:
+                with ThreadPoolExecutor(max_workers=min(len(due), MAX_FETCH_WORKERS)) as pool:
+                    results = list(pool.map(self._poll, due))
+                now = self._now()
+                for entry, (outcome, live) in zip(due, results):
+                    if outcome == "ok":
+                        entry.update(live=live, at=now, retry_at=0)
+                    else:
+                        entry["retry_at"] = now + (LIVE_UNSUPPORTED_RETRY_SECONDS if outcome == "unsupported"
+                                                   else LIVE_RETRY_SECONDS)
+            result = {}
+            for device_id, entry in entries.items():
+                fresh = entry["at"] is not None and now - entry["at"] <= LIVE_KEEP_SECONDS
+                result[device_id] = entry["live"] if fresh else None
+            self._payload = {"devices": result, "updatedAt": datetime.now(timezone.utc).isoformat()}
+            self._expires = self._now() + LIVE_TTL_SECONDS
+            return self._payload
+
+
+LIVE_MONITOR = LiveMonitor()
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(DIST), **kwargs)
@@ -463,6 +583,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/devices":
             try:
                 return self.send_json(DEVICE_MONITOR.get(load_devices()))
+            except ConfigurationError as error:
+                return self.send_json({"error": str(error)}, status=503)
+        if path == "/api/live":
+            try:
+                return self.send_json(LIVE_MONITOR.get(load_devices()))
             except ConfigurationError as error:
                 return self.send_json({"error": str(error)}, status=503)
         if path == "/api" or path.startswith("/api/"):

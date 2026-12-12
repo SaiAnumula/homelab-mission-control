@@ -10,6 +10,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - Meters for CPU, GPU, VRAM, memory, root disk, and temperature
 - Hardware details for CPU, GPU, VRAM, memory, storage, operating system, and uptime
 - Network receive and transmit rates, and disk read and write throughput
+- Live view refreshed every second: per-core CPU load, CPU, memory and network history graphs, load average, and the busiest processes
 - A drive list per device with mount point, usage, and SMART health when `smartctl` is available
 - Disk pressure thresholds: a mount at 80% used warns, 90% is critical, and both mark the device DEGRADED
 - Btrfs device error counters (`corruption_errs` and friends) collected without root when the `btrfs` binary is available
@@ -132,6 +133,15 @@ The browser polls `/api/devices`, which returns the server's latest snapshot wit
 - The browser also marks a device STALE when its readings are more than 35 seconds old.
 - The footer shows the current poll interval and the time of the latest snapshot.
 
+### Live view
+
+The live view has its own endpoint and cache, separate from the 10-second snapshot. The agent serves fast-changing metrics at `/api/agent/live`, and the browser polls `/api/live` once a second while its tab is visible. Hidden tabs stop live polling and resume when shown again.
+
+- The live payload holds total and per-core CPU load, load average, memory and swap use, GPU load and VRAM, temperature, network and disk rates in bytes per second, and the eight processes that used the most CPU since the previous sample. Process CPU is a share of the whole machine, so one busy thread on a 20-thread CPU reads 5%.
+- The agent caches a live round for 0.75 seconds and shares it across clients. Each round reads `/proc` and sysfs; on a desktop it takes about 10 ms. GPU load on NVIDIA still calls `nvidia-smi`.
+- The dashboard servers fetch live data only when a browser asks, at most once every 0.9 seconds, with a 1.5-second timeout. A device that fails is skipped for 5 seconds and keeps its last reading for up to 5 seconds. If an agent answers 404 because it predates the live endpoint, the server retries it once a minute. Its card shows the 10-second snapshot as before.
+- The browser keeps two minutes of history per device in memory. Reloading the page starts the graphs over.
+
 ### Caching, limits, and timestamps
 
 The Python agent and Node's local collector cache each collection for 10 seconds and share it across requests. The agent caches a failed collection for 10 seconds too, so repeated requests don't re-run the collection on an unhealthy host. The servers time each check from when the previous one finished, which means a healthy device's next check arrives after the cache expires and gets fresh data.
@@ -217,6 +227,7 @@ Check that the agent responds:
 
 ```bash
 curl http://127.0.0.1:4242/api/agent/stats
+curl http://127.0.0.1:4242/api/agent/live
 ```
 
 ## Production dashboard service

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { collectDevices, createCachedCollector, fetchTelemetry, driveUsageStatus, resolveDiskThresholds, MAX_HEALTH_BYTES, MAX_TELEMETRY_BYTES, publicDevice, readJson, validateDevices } from '../telemetry.js'
+import { collectDevices, createCachedCollector, createLiveMonitor, fetchTelemetry, driveUsageStatus, resolveDiskThresholds, MAX_HEALTH_BYTES, MAX_TELEMETRY_BYTES, publicDevice, readJson, validateDevices, validateLive } from '../telemetry.js'
 const device = { id: 'fixture', name: 'Fixture', endpoint: 'demo', token: 'fixture-only' }
 test('configuration errors fail explicitly before collecting', async () => {
   for (const invalid of [[{ ...device, label: {} }], {}, [device, device], [{ ...device, endpoint: 'file:///fixture' }], [{ ...device, endpoint: 'https://user:password@example.invalid' }]]) assert.throws(() => validateDevices(invalid))
@@ -195,4 +195,40 @@ test('disk threshold overrides reject non-numeric, out-of-range, and inverted va
   for (const [w, c] of [['abc', '90'], ['80', 'NaN'], ['90', '80'], ['85', '85'], ['-5', '90'], ['80', '101'], ['Infinity', '90']]) {
     assert.deepEqual(resolveDiskThresholds(w, c), { warning: 80, critical: 90 })
   }
+})
+
+test('live telemetry keeps public fields and rejects malformed values like the python dashboard', () => {
+  const live = { online: true, cpu: 40, cores: [10, 70], load: [1, 0.5, 0.2], endpoint: 'http://private.example', processes: [{ pid: 7, name: 'game', cpu: 30.5, memory: 2, cmdline: 'secret' }] }
+  const clean = validateLive(live)
+  assert.equal(clean.endpoint, undefined)
+  assert.deepEqual(clean.processes, [{ pid: 7, name: 'game', cpu: 30.5, memory: 2 }])
+  assert.equal(clean.gpu, null)
+  for (const bad of [{ ...live, cpu: '40' }, { ...live, cores: [1, null] }, { ...live, cores: Array(2000).fill(0) }, { ...live, load: [1, 2, 3, 4] }, { ...live, processes: [{ pid: '7', name: 'x', cpu: 1 }] }, { ...live, online: false }]) {
+    assert.throws(() => validateLive(bad))
+  }
+})
+
+test('the live monitor shares rounds and backs off failing and old agents', async () => {
+  let clock = 0
+  const calls = []
+  const collect = async device => {
+    calls.push(device.id)
+    if (device.id === 'old') throw Object.assign(new Error('Telemetry unavailable'), { status: 404 })
+    if (device.id === 'flaky' && calls.length > 3) throw new Error('private endpoint')
+    return { online: true, cpu: 1 }
+  }
+  const devices = [{ id: 'pc', name: 'PC', endpoint: 'demo' }, { id: 'old', name: 'Old', endpoint: 'http://old.example' }, { id: 'flaky', name: 'Flaky', endpoint: 'http://flaky.example' }]
+  const monitor = createLiveMonitor({ collect, now: () => clock })
+  const [first, shared] = await Promise.all([monitor.get(devices), monitor.get(devices)])
+  assert.equal(first, shared)
+  assert.equal(first.devices.pc.cpu, 1)
+  assert.equal(first.devices.old, null)
+  assert.equal(calls.length, 3)
+  clock = 1000
+  const second = await monitor.get(devices)
+  assert.deepEqual(calls.slice(3).sort(), ['flaky', 'pc'])
+  assert.equal(second.devices.flaky.cpu, 1, 'a recent reading survives one failed round')
+  clock = 6500
+  assert.equal((await monitor.get(devices)).devices.flaky, null)
+  assert.ok(!calls.slice(3).includes('old'), 'old agents wait out the longer retry')
 })

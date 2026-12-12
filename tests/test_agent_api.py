@@ -171,3 +171,64 @@ class AgentApiTests(unittest.TestCase):
             health.do_GET()
             self.assertEqual(json.loads(health.wfile.getvalue()), {"ok": True})
             cache.get.assert_not_called()
+
+
+class LiveTelemetryTests(unittest.TestCase):
+    STAT_BEFORE = "cpu  100 0 100 800 0 0 0 0 50 0\ncpu0 50 0 50 400 0 0 0 0\ncpu1 50 0 50 400 0 0 0 0\nintr 1\n"
+    STAT_AFTER = "cpu  250 0 150 1000 0 0 0 0 90 0\ncpu0 150 0 100 450 0 0 0 0\ncpu1 100 0 50 550 0 0 0 0\nintr 2\n"
+
+    def sample(self, at, stat, processes, net=(0, 0), disk=(0, 0)):
+        return {"at": at, "cpu": agent.parse_proc_stat(stat), "processes": processes, "net": net, "disk": disk}
+
+    def test_cpu_counters_ignore_guest_time_and_report_each_core(self):
+        counters = agent.parse_proc_stat(self.STAT_BEFORE)
+        self.assertEqual(counters["cpu"], (1000, 800))
+        self.assertEqual(sorted(counters), ["cpu", "cpu0", "cpu1"])
+        self.assertEqual(agent.busy_percent(counters["cpu"], agent.parse_proc_stat(self.STAT_AFTER)["cpu"]), 50)
+
+    def test_live_payload_reports_rates_cores_and_busiest_processes(self):
+        before = self.sample(10, self.STAT_BEFORE, {1: ("init", 10, 100), 7: ("game server", 100, 1000), 9: ("old", 5, 1)},
+                             net=(1000, 2000), disk=(0, 4096))
+        after = self.sample(12, self.STAT_AFTER, {1: ("init", 15, 100), 7: ("game server", 250, 1000), 9: ("reused", 50, 1)},
+                            net=(5000, 2000), disk=(0, 8192))
+        meminfo = {"MemTotal": 1000 * 4096, "MemAvailable": 250 * 4096, "SwapTotal": 100, "SwapFree": 75}
+        with patch.object(agent, "meminfo", return_value=meminfo), \
+                patch.object(agent, "gpu_load", return_value=12), \
+                patch.object(agent, "gpu_vram", return_value=(1, 4)), \
+                patch.object(agent, "system_temperature", return_value=55), \
+                patch.object(agent, "load_average", return_value=[1.0, 0.5, 0.25]), \
+                patch.object(agent.os, "sysconf", return_value=4096):
+            live = agent.live_payload(before, after)
+        self.assertEqual((live["cpu"], live["cores"]), (50, [75, 25]))
+        self.assertEqual((live["memory"], live["swap"], live["gpu_vram"]), (75, 25, 25))
+        self.assertEqual((live["net_rx"], live["net_tx"], live["disk_write"]), (2000, 0, 2048))
+        # The reused PID is a new process, so only processes seen in both samples rank.
+        self.assertEqual([(p["name"], p["cpu"], p["memory"]) for p in live["processes"]],
+                         [("game server", 37.5, 100.0), ("init", 1.2, 10.0)])
+
+    def test_sampler_primes_a_baseline_then_reuses_rounds_within_its_ttl(self):
+        clock = Mock(return_value=100.0)
+        samples = [self.sample(100, self.STAT_BEFORE, {}), self.sample(100.25, self.STAT_AFTER, {}),
+                   self.sample(101.5, self.STAT_AFTER, {})]
+        sampler = agent.LiveSampler(sample=Mock(side_effect=samples), clock=clock, sleep=Mock())
+        with patch.object(agent, "live_payload", side_effect=lambda before, after: {"pair": (before["at"], after["at"])}):
+            self.assertEqual(sampler.get(), ({"pair": (100, 100.25)}, 200))
+            clock.return_value = 100.5
+            self.assertEqual(sampler.get(), ({"pair": (100, 100.25)}, 200))
+            clock.return_value = 101.5
+            self.assertEqual(sampler.get(), ({"pair": (100.25, 101.5)}, 200))
+        sampler._sleep.assert_called_once()
+
+    def test_sampler_failure_is_a_generic_503(self):
+        sampler = agent.LiveSampler(sample=Mock(side_effect=RuntimeError("private fixture")), clock=Mock(return_value=1))
+        payload, status = sampler.get()
+        self.assertEqual(status, 503)
+        self.assertNotIn("private", json.dumps(payload))
+
+    def test_live_route_serves_the_sampler(self):
+        handler = AgentApiTests.handler(None, "/api/agent/live")
+        with patch.object(agent, "LIVE_SAMPLER") as sampler, patch.object(agent, "STATS_CACHE") as cache:
+            sampler.get.return_value = ({"online": True, "cpu": 5}, 200)
+            handler.do_GET()
+        cache.get.assert_not_called()
+        self.assertEqual(json.loads(handler.wfile.getvalue())["cpu"], 5)
