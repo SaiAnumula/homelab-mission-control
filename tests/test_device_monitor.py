@@ -234,7 +234,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_loader_starts_checks_at_boot_and_keeps_list_on_bad_config(self):
         other = {**DEVICE, "id": "nas"}
-        load = Mock(side_effect=[[DEVICE], dashboard.ConfigurationError("bad JSON"), [DEVICE, other]])
+        load = Mock(side_effect=[[DEVICE], dashboard.ConfigurationError("bad JSON"), RecursionError(), [{}], [DEVICE, other]])
         monitor = dashboard.DeviceMonitor(fetch=self.fetch, health=self.health, now=lambda: self.clock, load=load)
         pool = monitor._pool = ManualPool()
         monitor.reload_due()
@@ -248,7 +248,11 @@ class MonitorTests(unittest.TestCase):
         with self.assertLogs(dashboard.LOGGER, "WARNING"):
             monitor.reload_due()
         self.assertEqual(list(monitor._entries), ["pc"])
-        self.clock = 60
+        for self.clock in (60, 90):
+            with self.assertLogs(dashboard.LOGGER, "ERROR"):
+                monitor.reload_due()
+            self.assertEqual(list(monitor._entries), ["pc"])
+        self.clock = 120
         monitor.reload_due()
         self.assertEqual(list(monitor._entries), ["pc", "nas"])
         self.assertEqual(monitor._entries["pc"]["last_good"]["usage"], {"cpu": 7})

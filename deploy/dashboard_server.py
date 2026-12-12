@@ -333,11 +333,13 @@ class DeviceMonitor:
         self._loaded_at = self._now()
         try:
             devices = self._load()
+            with self._lock:
+                self._sync(devices)
         except ConfigurationError as error:
             LOGGER.warning("Keeping the current device list: %s", error)
-            return
-        with self._lock:
-            self._sync(devices)
+        except Exception:
+            # An escaped error would end the monitor thread and freeze every card.
+            LOGGER.exception("Device list reload failed; keeping the current list")
 
     def run_due(self):
         with self._lock:
