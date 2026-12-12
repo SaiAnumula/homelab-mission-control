@@ -191,12 +191,13 @@ export function validateLive(live) {
  * network: it starts fetches for devices that are due and returns the latest
  * readings, so one slow agent cannot stall the others.
  */
-export function createLiveMonitor({ collect, now = () => performance.now(), minSpacingMs = 900, retryMs = 5000, unsupportedRetryMs = 60000, keepMs = 5000 }) {
+export function createLiveMonitor({ collect, now = () => performance.now(), minSpacingMs = 500, retryMs = 5000, unsupportedRetryMs = 60000, keepMs = 5000 }) {
   let entries = new Map()
   const poll = async entry => {
     try {
       const live = validateLive(await collect(entry.device, entry.index))
-      Object.assign(entry, { live, at: now(), retryAt: now() + minSpacingMs })
+      // Spacing counts from the fetch start, so agent latency does not skip a browser poll.
+      Object.assign(entry, { live, at: now(), retryAt: entry.started + minSpacingMs })
     } catch (error) {
       // Agents that predate /api/agent/live answer 404.
       entry.retryAt = now() + (error?.status === 404 ? unsupportedRetryMs : retryMs)
@@ -217,7 +218,7 @@ export function createLiveMonitor({ collect, now = () => performance.now(), minS
       const start = now()
       for (const entry of entries.values()) {
         if (entry.pending || entry.retryAt > start) continue
-        entry.pending = true
+        Object.assign(entry, { pending: true, started: start })
         entry.done = poll(entry)
       }
       return {

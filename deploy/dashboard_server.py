@@ -57,8 +57,9 @@ DOWN_AFTER_SECONDS = 10
 DEVICE_RELOAD_SECONDS = 30
 MAX_RESPONSE_BYTES = 1024 * 1024
 PUBLIC_DEVICE_FIELDS = ("id", "name", "label", "type", "accent")
-# Minimum spacing between live fetches of one device.
-LIVE_TTL_SECONDS = 0.9
+# Minimum spacing between the starts of live fetches to one device; below the
+# browser's one-second poll so every poll starts a fresh fetch.
+LIVE_MIN_SPACING_SECONDS = 0.5
 LIVE_TIMEOUT_SECONDS = 1.5
 # Failed devices sit out a few rounds; agents without /api/agent/live sit out longer.
 LIVE_RETRY_SECONDS = 5
@@ -550,7 +551,7 @@ class LiveMonitor:
             now = self._now()
             entry["pending"] = False
             if outcome == "ok":
-                entry.update(live=live, at=now, retry_at=now + LIVE_TTL_SECONDS)
+                entry.update(live=live, at=now, retry_at=entry["started"] + LIVE_MIN_SPACING_SECONDS)
             else:
                 entry["retry_at"] = now + (LIVE_UNSUPPORTED_RETRY_SECONDS if outcome == "unsupported"
                                            else LIVE_RETRY_SECONDS)
@@ -568,7 +569,7 @@ class LiveMonitor:
             self._entries = entries
             due = [entry for entry in entries.values() if not entry["pending"] and entry["retry_at"] <= now]
             for entry in due:
-                entry["pending"] = True
+                entry.update(pending=True, started=now)
             result = {device_id: entry["live"] if entry["at"] is not None and now - entry["at"] <= LIVE_KEEP_SECONDS
                       else None for device_id, entry in entries.items()}
         for entry in due:
