@@ -148,7 +148,8 @@ function levelOf(value) {
 }
 
 /** A filled history graph; values outside 0..max are clamped and gaps break the line. */
-function Sparkline({ values = [], max = 100, tone = 'cyan', label, length = 120 }) {
+function Sparkline({ values: allValues = [], max = 100, tone = 'cyan', label, length = 120 }) {
+  const values = allValues.slice(-length)
   const top = Math.max(max, 1)
   const step = 120 / Math.max(length - 1, 1)
   const offset = 120 - step * (values.length - 1)
@@ -226,6 +227,7 @@ function LivePanel({ live, history }) {
 function mergeUsage(usage, live) {
   if (!live) return usage
   const pick = (key, fallback) => Number.isFinite(live[key]) ? live[key] : fallback
+  const rate = (key, fallback) => Number.isFinite(live[key]) ? formatRate(live[key]) : fallback
   return {
     ...usage,
     cpu: pick('cpu', usage.cpu),
@@ -233,10 +235,10 @@ function mergeUsage(usage, live) {
     gpu: pick('gpu', usage.gpu),
     gpu_vram: pick('gpu_vram', usage.gpu_vram),
     temperature: pick('temperature', usage.temperature),
-    net_rx_rate: formatRate(live.net_rx),
-    net_tx_rate: formatRate(live.net_tx),
-    disk_read_rate: formatRate(live.disk_read),
-    disk_write_rate: formatRate(live.disk_write),
+    net_rx_rate: rate('net_rx', usage.net_rx_rate),
+    net_tx_rate: rate('net_tx', usage.net_tx_rate),
+    disk_read_rate: rate('disk_read', usage.disk_read_rate),
+    disk_write_rate: rate('disk_write', usage.disk_write_rate),
   }
 }
 
@@ -402,7 +404,7 @@ function App() {
   const [history, setHistory] = useState(/** @type {Record<string, any>} */ ({}))
   useEffect(() => {
     const livePoller = createLivePoller({
-      onData: data => { setLive(data.devices); setHistory(previous => appendHistory(previous, data.devices)) },
+      onData: data => { setLive(data.devices); setHistory(previous => appendHistory(previous, data.devices, { now: Date.now() })) },
       // Without live data the cards fall back to the ten-second snapshot.
       onError: () => setLive({}),
       visible: () => document.visibilityState === 'visible',

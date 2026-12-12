@@ -207,28 +207,38 @@ class LiveTelemetryTests(unittest.TestCase):
                 self.assertRaises(dashboard_server.LiveUnsupported):
             dashboard_server.fetch_live({"id": "old", "endpoint": "http://node.example"})
 
-    def test_monitor_shares_rounds_and_backs_off_failing_devices(self):
+    def test_monitor_never_waits_on_fetches_and_backs_off_failing_devices(self):
         clock = Mock(return_value=100.0)
-        calls = []
+        jobs = []
+        outcomes = {"pc": {"cpu": 1}, "old": dashboard_server.LiveUnsupported(), "flaky": {"cpu": 2}}
 
         def fetch(device):
-            calls.append(device["id"])
-            if device["id"] == "old":
-                raise dashboard_server.LiveUnsupported()
-            if device["id"] == "flaky" and len(calls) > 3:
-                raise OSError("private endpoint")
-            return {"cpu": 1}
+            outcome = outcomes[device["id"]]
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        def run(ids=None):
+            for job, entry in [item for item in jobs if ids is None or item[1]["device"]["id"] in ids]:
+                jobs.remove((job, entry))
+                job(entry)
 
         devices = [{"id": "pc", "endpoint": "a"}, {"id": "old", "endpoint": "b"}, {"id": "flaky", "endpoint": "c"}]
-        monitor = dashboard_server.LiveMonitor(fetch=fetch, now=clock)
-        first = monitor.get(devices)["devices"]
-        self.assertEqual(first, {"pc": {"cpu": 1}, "old": None, "flaky": {"cpu": 1}})
+        monitor = dashboard_server.LiveMonitor(fetch=fetch, now=clock, submit=lambda job, entry: jobs.append((job, entry)))
+        self.assertEqual(monitor.get(devices)["devices"], {"pc": None, "old": None, "flaky": None})
+        self.assertEqual(len(jobs), 3)
         monitor.get(devices)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(jobs), 3, "Pending fetches are not started twice")
+        run(["pc", "old"])
+        self.assertEqual(monitor.get(devices)["devices"]["pc"], {"cpu": 1},
+                         "A stalled device does not hold back the others")
+        run()
         clock.return_value = 101.0
-        second = monitor.get(devices)["devices"]
-        self.assertEqual(sorted(calls[3:]), ["flaky", "pc"])
-        self.assertEqual(second["flaky"], {"cpu": 1}, "A recent reading survives one failed round")
-        clock.return_value = 106.5
+        outcomes["flaky"] = OSError("private endpoint")
+        monitor.get(devices)
+        self.assertEqual(sorted(entry["device"]["id"] for _, entry in jobs), ["flaky", "pc"])
+        run()
+        self.assertEqual(monitor.get(devices)["devices"]["flaky"], {"cpu": 2}, "A recent reading survives one failure")
+        clock.return_value = 105.5
         self.assertIsNone(monitor.get(devices)["devices"]["flaky"])
-        self.assertNotIn("old", calls[3:], "Unsupported agents wait out their longer retry")
+        self.assertNotIn("old", [entry["device"]["id"] for _, entry in jobs], "Unsupported agents wait a minute")

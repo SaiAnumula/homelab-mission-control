@@ -57,6 +57,7 @@ DOWN_AFTER_SECONDS = 10
 DEVICE_RELOAD_SECONDS = 30
 MAX_RESPONSE_BYTES = 1024 * 1024
 PUBLIC_DEVICE_FIELDS = ("id", "name", "label", "type", "accent")
+# Minimum spacing between live fetches of one device.
 LIVE_TTL_SECONDS = 0.9
 LIVE_TIMEOUT_SECONDS = 1.5
 # Failed devices sit out a few rounds; agents without /api/agent/live sit out longer.
@@ -519,54 +520,60 @@ def fetch_live(device):
 
 
 class LiveMonitor:
-    """Fast metrics fetched only while browsers ask, shared across clients."""
-    def __init__(self, fetch=fetch_live, now=time.monotonic):
+    """Fast metrics fetched only while browsers ask.
+
+    A request never waits on the network: it starts fetches for devices that
+    are due and returns the latest readings, so one slow agent cannot stall
+    the others or the browser.
+    """
+    def __init__(self, fetch=fetch_live, now=time.monotonic, submit=None):
         self._lock = threading.Lock()
         self._fetch = fetch
         self._now = now
         self._entries = {}
-        self._payload = None
-        self._expires = 0
+        self._pool = None
+        self._submit = submit or self._submit_to_pool
+
+    def _submit_to_pool(self, job, entry):
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(max_workers=MAX_FETCH_WORKERS, thread_name_prefix="live")
+        self._pool.submit(job, entry)
 
     def _poll(self, entry):
         try:
-            return "ok", self._fetch(entry["device"])
+            outcome, live = "ok", self._fetch(entry["device"])
         except LiveUnsupported:
-            return "unsupported", None
+            outcome, live = "unsupported", None
         except Exception:
-            return "failed", None
+            outcome, live = "failed", None
+        with self._lock:
+            now = self._now()
+            entry["pending"] = False
+            if outcome == "ok":
+                entry.update(live=live, at=now, retry_at=now + LIVE_TTL_SECONDS)
+            else:
+                entry["retry_at"] = now + (LIVE_UNSUPPORTED_RETRY_SECONDS if outcome == "unsupported"
+                                           else LIVE_RETRY_SECONDS)
 
     def get(self, devices):
         with self._lock:
             now = self._now()
-            if self._payload is not None and now < self._expires:
-                return self._payload
             entries = {}
             for device in devices:
                 entry = self._entries.get(device["id"])
                 if entry is None or entry["device"].get("endpoint") != device.get("endpoint"):
-                    entry = {"device": device, "live": None, "at": None, "retry_at": 0}
+                    entry = {"device": device, "live": None, "at": None, "retry_at": 0, "pending": False}
                 entry["device"] = device
                 entries[device["id"]] = entry
             self._entries = entries
-            due = [entry for entry in entries.values() if entry["retry_at"] <= now]
-            if due:
-                with ThreadPoolExecutor(max_workers=min(len(due), MAX_FETCH_WORKERS)) as pool:
-                    results = list(pool.map(self._poll, due))
-                now = self._now()
-                for entry, (outcome, live) in zip(due, results):
-                    if outcome == "ok":
-                        entry.update(live=live, at=now, retry_at=0)
-                    else:
-                        entry["retry_at"] = now + (LIVE_UNSUPPORTED_RETRY_SECONDS if outcome == "unsupported"
-                                                   else LIVE_RETRY_SECONDS)
-            result = {}
-            for device_id, entry in entries.items():
-                fresh = entry["at"] is not None and now - entry["at"] <= LIVE_KEEP_SECONDS
-                result[device_id] = entry["live"] if fresh else None
-            self._payload = {"devices": result, "updatedAt": datetime.now(timezone.utc).isoformat()}
-            self._expires = self._now() + LIVE_TTL_SECONDS
-            return self._payload
+            due = [entry for entry in entries.values() if not entry["pending"] and entry["retry_at"] <= now]
+            for entry in due:
+                entry["pending"] = True
+            result = {device_id: entry["live"] if entry["at"] is not None and now - entry["at"] <= LIVE_KEEP_SECONDS
+                      else None for device_id, entry in entries.items()}
+        for entry in due:
+            self._submit(self._poll, entry)
+        return {"devices": result, "updatedAt": datetime.now(timezone.utc).isoformat()}
 
 
 LIVE_MONITOR = LiveMonitor()

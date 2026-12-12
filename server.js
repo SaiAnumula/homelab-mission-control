@@ -113,18 +113,16 @@ async function localStats() {
 }
 
 async function localLive() {
-  const [load, mem, temp, net, fsStats, gpu, processes] = await Promise.all([
+  const [load, mem, temp, net, fsStats, gpu] = await Promise.all([
     si.currentLoad(), si.mem(),
     si.cpuTemperature().catch(() => ({ main: 0, max: 0 })),
     si.networkStats().catch(() => /** @type {import('systeminformation').Systeminformation.NetworkStatsData[]} */ ([])),
     si.fsStats().catch(() => ({ rx_sec: 0, wx_sec: 0 })),
     linuxGpuUsage(),
-    si.processes().catch(() => null),
   ])
   const used = mem.total - (mem.available || mem.free || 0)
   const activeNet = net.find((item) => !item.iface?.startsWith('lo')) || net[0]
   const rate = value => Number.isFinite(value) && value > 0 ? Math.round(value) : 0
-  const cores = load.cpus?.length || 1
   return {
     online: true,
     collectedAt: new Date().toISOString(),
@@ -142,12 +140,8 @@ async function localLive() {
     net_tx: rate(activeNet?.tx_sec),
     disk_read: rate(fsStats?.rx_sec),
     disk_write: rate(fsStats?.wx_sec),
-    // systeminformation reports per-core percentages; the agent reports share of the whole machine.
-    processes: (processes?.list || [])
-      .filter(item => item.cpu > 0)
-      .sort((a, b) => b.cpu - a.cpu)
-      .slice(0, 8)
-      .map(item => ({ pid: item.pid, name: String(item.name).slice(0, 64), cpu: Math.round(10 * item.cpu / cores) / 10, memory: Math.round(10 * item.mem) / 10 })),
+    // si.processes() spawns a command per PID on Linux; the Python agent reports processes.
+    processes: [],
   }
 }
 
@@ -264,7 +258,7 @@ app.get('/api/devices', async (_req, res) => {
 })
 
 app.get('/api/live', async (_req, res) => {
-  try { res.json(await liveMonitor.get(await getDevices())) }
+  try { res.json(liveMonitor.get(await getDevices())) }
   catch { res.status(500).json({ error: 'Unable to load telemetry configuration' }) }
 })
 

@@ -186,43 +186,47 @@ export function validateLive(live) {
   return { ...clean, cores, load, collectedAt: live.collectedAt ?? null }
 }
 
-/** Fetch fast metrics only while browsers ask; failed devices sit out a few rounds. */
-export function createLiveMonitor({ collect, now = () => performance.now(), ttl = 900, retryMs = 5000, unsupportedRetryMs = 60000, keepMs = 5000 }) {
-  let entries = new Map(), cached, expires = 0, pending
-  const round = async devices => {
-    const next = new Map()
-    devices.forEach((device, index) => {
-      let entry = entries.get(device.id)
-      if (!entry || entry.device.endpoint !== device.endpoint) entry = { live: null, at: null, retryAt: 0 }
-      next.set(device.id, { ...entry, device, index })
-    })
-    entries = next
-    const start = now()
-    await Promise.all([...entries.values()].filter(entry => entry.retryAt <= start).map(async entry => {
-      try {
-        entry.live = validateLive(await collect(entry.device, entry.index))
-        entry.at = now()
-        entry.retryAt = 0
-      } catch (error) {
-        // Agents that predate /api/agent/live answer 404.
-        entry.retryAt = now() + (error?.status === 404 ? unsupportedRetryMs : retryMs)
-      }
-    }))
-    const finished = now()
-    cached = {
-      devices: Object.fromEntries([...entries].map(([id, entry]) => [id, entry.at !== null && finished - entry.at <= keepMs ? entry.live : null])),
-      updatedAt: new Date().toISOString(),
+/**
+ * Fetch fast metrics only while browsers ask. get() never waits on the
+ * network: it starts fetches for devices that are due and returns the latest
+ * readings, so one slow agent cannot stall the others.
+ */
+export function createLiveMonitor({ collect, now = () => performance.now(), minSpacingMs = 900, retryMs = 5000, unsupportedRetryMs = 60000, keepMs = 5000 }) {
+  let entries = new Map()
+  const poll = async entry => {
+    try {
+      const live = validateLive(await collect(entry.device, entry.index))
+      Object.assign(entry, { live, at: now(), retryAt: now() + minSpacingMs })
+    } catch (error) {
+      // Agents that predate /api/agent/live answer 404.
+      entry.retryAt = now() + (error?.status === 404 ? unsupportedRetryMs : retryMs)
+    } finally {
+      entry.pending = false
     }
-    expires = finished + ttl
-    return cached
   }
   return {
     get(devices) {
-      if (pending) return pending
-      if (cached && now() < expires) return Promise.resolve(cached)
-      pending = round(validateDevices(devices)).finally(() => { pending = undefined })
-      return pending
+      const next = new Map()
+      validateDevices(devices).forEach((device, index) => {
+        let entry = entries.get(device.id)
+        if (!entry || entry.device.endpoint !== device.endpoint) entry = { live: null, at: null, retryAt: 0, pending: false }
+        Object.assign(entry, { device, index })
+        next.set(device.id, entry)
+      })
+      entries = next
+      const start = now()
+      for (const entry of entries.values()) {
+        if (entry.pending || entry.retryAt > start) continue
+        entry.pending = true
+        entry.done = poll(entry)
+      }
+      return {
+        devices: Object.fromEntries([...entries].map(([id, entry]) => [id, entry.at !== null && start - entry.at <= keepMs ? entry.live : null])),
+        updatedAt: new Date().toISOString(),
+      }
     },
+    /** Resolves when every fetch in flight has settled; for tests and shutdown. */
+    settled: () => Promise.all([...entries.values()].map(entry => entry.done)),
   }
 }
 

@@ -208,27 +208,33 @@ test('live telemetry keeps public fields and rejects malformed values like the p
   }
 })
 
-test('the live monitor shares rounds and backs off failing and old agents', async () => {
+test('the live monitor never waits on fetches and backs off failing and old agents', async () => {
   let clock = 0
   const calls = []
-  const collect = async device => {
+  const gates = {}
+  const outcomes = { pc: { online: true, cpu: 1 }, old: Object.assign(new Error('Telemetry unavailable'), { status: 404 }), flaky: { online: true, cpu: 2 } }
+  const collect = device => {
     calls.push(device.id)
-    if (device.id === 'old') throw Object.assign(new Error('Telemetry unavailable'), { status: 404 })
-    if (device.id === 'flaky' && calls.length > 3) throw new Error('private endpoint')
-    return { online: true, cpu: 1 }
+    return new Promise((resolve, reject) => { gates[device.id] = () => (outcomes[device.id] instanceof Error ? reject : resolve)(outcomes[device.id]) })
   }
   const devices = [{ id: 'pc', name: 'PC', endpoint: 'demo' }, { id: 'old', name: 'Old', endpoint: 'http://old.example' }, { id: 'flaky', name: 'Flaky', endpoint: 'http://flaky.example' }]
   const monitor = createLiveMonitor({ collect, now: () => clock })
-  const [first, shared] = await Promise.all([monitor.get(devices), monitor.get(devices)])
-  assert.equal(first, shared)
-  assert.equal(first.devices.pc.cpu, 1)
-  assert.equal(first.devices.old, null)
-  assert.equal(calls.length, 3)
+  assert.deepEqual(monitor.get(devices).devices, { pc: null, old: null, flaky: null })
+  monitor.get(devices)
+  assert.equal(calls.length, 3, 'pending fetches are not started twice')
+  gates.pc(); gates.old()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(monitor.get(devices).devices.pc.cpu, 1, 'a stalled device does not hold back the others')
+  gates.flaky()
+  await monitor.settled()
   clock = 1000
-  const second = await monitor.get(devices)
+  outcomes.flaky = new Error('private endpoint')
+  monitor.get(devices)
   assert.deepEqual(calls.slice(3).sort(), ['flaky', 'pc'])
-  assert.equal(second.devices.flaky.cpu, 1, 'a recent reading survives one failed round')
-  clock = 6500
-  assert.equal((await monitor.get(devices)).devices.flaky, null)
+  gates.flaky(); gates.pc()
+  await monitor.settled()
+  assert.equal(monitor.get(devices).devices.flaky.cpu, 2, 'a recent reading survives one failure')
+  clock = 5500
+  assert.equal(monitor.get(devices).devices.flaky, null)
   assert.ok(!calls.slice(3).includes('old'), 'old agents wait out the longer retry')
 })

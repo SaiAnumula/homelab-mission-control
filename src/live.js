@@ -13,28 +13,47 @@ export function validateLiveResponse(data) {
 }
 
 /**
- * Append one round to each device's rolling history. Devices missing from the
- * round, or without live data, keep their history so a brief gap does not
- * wipe the graph; devices no longer configured are dropped.
+ * Append one round to each device's rolling history.
+ *
+ * A reading already appended (same collectedAt, served again from a cache) is
+ * skipped. A round without data, or a pause longer than `gapMs` such as a
+ * hidden tab, appends a null so the graph breaks instead of joining unrelated
+ * readings. Devices no longer configured are dropped.
  *
  * @param {Record<string, any>} history
  * @param {Record<string, any>} devices
- * @param {number} [limit]
+ * @param {{ limit?: number, now?: number, gapMs?: number }} [options]
  */
-export function appendHistory(history, devices, limit = HISTORY_LENGTH) {
+export function appendHistory(history, devices, { limit = HISTORY_LENGTH, now = Date.now(), gapMs = 3 * LIVE_INTERVAL_MS } = {}) {
   /** @type {Record<string, any>} */
   const next = {}
+  const push = (values, value) => [...(values || []), value].slice(-limit)
   for (const [id, live] of Object.entries(devices)) {
     const previous = history[id]
-    if (!live) {
-      if (previous) next[id] = previous
+    if (live && previous && live.collectedAt && live.collectedAt === previous.collectedAt) {
+      next[id] = previous
       continue
     }
-    const entry = { cores: [] }
-    for (const key of SERIES) entry[key] = [...(previous?.[key] || []), Number.isFinite(live[key]) ? live[key] : null].slice(-limit)
-    // A changed core count (hotplug, different host) restarts per-core history.
+    if (!live) {
+      if (!previous) continue
+      const gap = previous.cpu.at(-1) === null ? previous : Object.fromEntries(Object.entries(previous)
+        .map(([key, values]) => [key, key === 'cores' ? values.map(core => push(core, null)) : Array.isArray(values) ? push(values, null) : values]))
+      next[id] = { ...gap, at: now }
+      continue
+    }
+    const paused = previous && now - previous.at > gapMs && previous.cpu.at(-1) !== null
     const sameCores = previous?.cores?.length === live.cores.length
-    entry.cores = live.cores.map((value, index) => [...(sameCores ? previous.cores[index] : []), value].slice(-limit))
+    /** @type {Record<string, any>} */
+    const entry = { at: now, collectedAt: live.collectedAt ?? null }
+    for (const key of SERIES) {
+      const values = paused ? push(previous[key], null) : previous?.[key]
+      entry[key] = push(values, Number.isFinite(live[key]) ? live[key] : null)
+    }
+    // A changed core count (hotplug, different host) restarts per-core history.
+    entry.cores = live.cores.map((value, index) => {
+      const values = sameCores ? previous.cores[index] : []
+      return push(paused && sameCores ? push(values, null) : values, value)
+    })
     next[id] = entry
   }
   return next
