@@ -10,6 +10,7 @@ import {
   readPreference,
   savePreference,
 } from '../src/theme.js'
+import { VIEW_KEY, readView, saveView } from '../src/view.js'
 
 test('readPreference handles valid, invalid, missing, and throwing storage', () => {
   // Valid storage
@@ -179,4 +180,15 @@ test('describe provides accurate mode and next action labels', () => {
   const darkDesc = describe('dark')
   assert.match(darkDesc, /Dark/)
   assert.match(darkDesc, /Auto/)
+})
+
+test('layout preference defaults to the overview and survives broken storage', () => {
+  assert.equal(readView({ getItem: () => 'focus' }), 'focus')
+  for (const value of ['overview', 'bogus', null]) assert.equal(readView({ getItem: () => value }), 'overview')
+  assert.equal(readView({ getItem: () => { throw new Error('denied') } }), 'overview')
+  assert.equal(readView(null), 'overview')
+  const saved = new Map()
+  saveView({ setItem: (key, value) => saved.set(key, value) }, 'focus')
+  assert.equal(saved.get(VIEW_KEY), 'focus')
+  assert.doesNotThrow(() => saveView({ setItem: () => { throw new Error('quota') } }, 'focus'))
 })
