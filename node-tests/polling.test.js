@@ -60,6 +60,7 @@ test('disk pressure thresholds degrade the card regardless of agent version', ()
     assert.equal(deviceStatus({ ...fixture, drives: [drive] }, false, 100001), 'up', JSON.stringify(drive))
   }
   assert.equal(driveUsageStatus({ usage_status: 'critical' }), 'critical')
+  assert.equal(driveUsageStatus({ usage_status: 'ok', usage: 91 }), 'ok')
   assert.equal(driveUsageStatus({ usage: 76 }), null)
   assert.equal(driveUsageStatus({}), null)
 })

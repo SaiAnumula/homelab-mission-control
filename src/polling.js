@@ -4,9 +4,10 @@ const FRESHNESS_MS = 35000
 export const DISK_WARNING_PCT = 80
 export const DISK_CRITICAL_PCT = 90
 /**
- * A drive's disk pressure class: 'warning' at 80% used, 'critical' at 90%.
- * Older agents without an explicit usage_status still get the same semantics
- * derived from their rounded usage percent; unknown usage stays null.
+ * A drive's disk pressure class: 'ok', 'warning' or 'critical'. Agents send it as
+ * usage_status against their own ceilings; older agents without an explicit usage_status still get the same semantics
+ * derived from their rounded usage percent (80% warning, 90% critical), and
+ * below 80% or unknown usage is null.
  */
 export function driveUsageStatus(drive) {
   if (['ok', 'warning', 'critical'].includes(drive?.usage_status)) return drive.usage_status
