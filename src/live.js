@@ -1,7 +1,7 @@
 // Fast metrics from /api/live: polled every second while the tab is visible.
 export const LIVE_INTERVAL_MS = 1000
 export const HISTORY_LENGTH = 120
-const SERIES = ['cpu', 'memory', 'gpu', 'net_rx', 'net_tx', 'disk_read', 'disk_write']
+const SERIES = ['cpu', 'memory', 'gpu', 'temperature', 'net_rx', 'net_tx', 'disk_read', 'disk_write']
 
 export function validateLiveResponse(data) {
   if (!data || typeof data.devices !== 'object' || data.devices === null || Array.isArray(data.devices)) throw new Error('Invalid live telemetry response')
@@ -18,7 +18,8 @@ export function validateLiveResponse(data) {
  * A reading already appended (same collectedAt, served again from a cache) is
  * skipped. A round without data, or a pause longer than `gapMs` such as a
  * hidden tab, appends a null so the graph breaks instead of joining unrelated
- * readings. Devices no longer configured are dropped.
+ * readings. `times` holds when each point was appended, for time axes.
+ * Devices no longer configured are dropped.
  *
  * @param {Record<string, any>} history
  * @param {Record<string, any>} devices
@@ -37,14 +38,14 @@ export function appendHistory(history, devices, { limit = HISTORY_LENGTH, now = 
     if (!live) {
       if (!previous) continue
       const gap = previous.cpu.at(-1) === null ? previous : Object.fromEntries(Object.entries(previous)
-        .map(([key, values]) => [key, key === 'cores' ? values.map(core => push(core, null)) : Array.isArray(values) ? push(values, null) : values]))
+        .map(([key, values]) => [key, key === 'cores' ? values.map(core => push(core, null)) : key === 'times' ? push(values, now) : Array.isArray(values) ? push(values, null) : values]))
       next[id] = { ...gap, at: now }
       continue
     }
     const paused = previous && now - previous.at > gapMs && previous.cpu.at(-1) !== null
     const sameCores = previous?.cores?.length === live.cores.length
     /** @type {Record<string, any>} */
-    const entry = { at: now, collectedAt: live.collectedAt ?? null }
+    const entry = { at: now, collectedAt: live.collectedAt ?? null, times: push(paused ? push(previous.times, previous.at) : previous?.times, now) }
     for (const key of SERIES) {
       const values = paused ? push(previous[key], null) : previous?.[key]
       entry[key] = push(values, Number.isFinite(live[key]) ? live[key] : null)

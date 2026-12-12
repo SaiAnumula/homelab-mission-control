@@ -19,6 +19,7 @@ test('history rolls per device, skips repeated readings, and marks gaps', () => 
   assert.deepEqual(history.pc.net_rx, [10, 10, null, null])
   history = add(history, { pc: live(40, [7, 8]) }, 60000)
   assert.deepEqual(history.pc.cpu, [null, 30, null, 40], 'a long pause such as a hidden tab breaks the line')
+  assert.deepEqual(history.pc.times, [3000, 5000, 5000, 60000], 'every point, gaps included, has a time')
   history = add(history, { pc: live(50, [1, 1, 1]) }, 61000)
   assert.deepEqual(history.pc.cores, [[1], [1], [1]], 'a new core count restarts per-core history')
 })
