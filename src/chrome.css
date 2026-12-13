@@ -9,7 +9,6 @@
   --mc-inset: light-dark(#edf1f5, #080c12);
   --mc-raised: light-dark(#ffffff, #111925);
   --mc-hover: light-dark(#e9edf3, #151d2a);
-  --mc-scanline: light-dark(transparent, #111722);
 
   --mc-border: light-dark(#cbd5e1, #303b4e);
   --mc-border-strong: light-dark(#94a3b8, #506078);
@@ -49,7 +48,6 @@
   --mc-inset: light-dark(#f2f4f7, #1b1e24);
   --mc-raised: light-dark(#ffffff, #1d2026);
   --mc-hover: light-dark(#eef0f3, #20232a);
-  --mc-scanline: transparent;
 
   --mc-border: light-dark(#e3e6eb, #2a2e36);
   --mc-border-strong: light-dark(#cfd4dc, #383d47);
@@ -91,16 +89,6 @@
 :root[data-theme="dark"] { color-scheme: dark; }
 
 body { margin: 0; min-height: 100vh; background: var(--mc-bg); }
-
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  pointer-events: none;
-  opacity: .25;
-  background: repeating-linear-gradient(0deg, transparent 0, transparent 3px, var(--mc-scanline) 4px);
-}
 
 .mc-main {
   max-width: 2200px;
