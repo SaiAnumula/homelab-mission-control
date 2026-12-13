@@ -344,10 +344,6 @@ progress.warning, .warn progress { color: var(--amber); }
   .panel summary progress { display: none; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
-}
-
 /* Clean look: one accent for every host, no glows or accent strips, softer corners. */
 :root[data-look="clean"] .device-card { --accent: var(--mc-cyan); --send: var(--mc-muted); border-radius: 10px; box-shadow: 0 1px 2px light-dark(#1018280d, #0004); }
 :root[data-look="clean"] .device-card::before { content: none; }

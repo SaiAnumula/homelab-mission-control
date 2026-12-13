@@ -8,17 +8,21 @@ import time
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
 from agent import telemetry_agent as agent
 
 
 class StatsCompositionTests(unittest.TestCase):
+    def setUp(self):
+        agent.os_name.cache_clear()
+        self.addCleanup(agent.os_name.cache_clear)
+
     def test_stats_maps_fixture_collectors_and_missing_storage(self):
         fixtures = {
             "memory": (16 * 2**30, 30), "storage_details": [],
-            "cpu_details": ("Fixture CPU", "4C / 8T"), "gpu_details": ("Fixture GPU", 20),
-            "gpu_vram": (2 * 2**30, 8 * 2**30), "io_rates": ("1 MB/s", "2 MB/s", "3 MB/s", "4 MB/s"),
+            "cpu_details": ("Fixture CPU", "4C / 8T"), "gpu_details": ("Fixture GPU", 20, 2 * 2**30, 8 * 2**30),
+            "io_rates": ("1 MB/s", "2 MB/s", "3 MB/s", "4 MB/s"),
             "cpu_usage": 10, "system_temperature": None, "docker_containers": [], "monitored_services": [],
         }
         def fixture_read(path):
@@ -44,8 +48,8 @@ class StatsCompositionTests(unittest.TestCase):
     def test_stats_carries_the_btrfs_collector_result(self):
         fixtures = {
             "memory": (16 * 2**30, 30), "storage_details": [],
-            "cpu_details": ("Fixture CPU", "4C / 8T"), "gpu_details": ("Fixture GPU", 20),
-            "gpu_vram": (2 * 2**30, 8 * 2**30), "io_rates": ("1 MB/s", "2 MB/s", "3 MB/s", "4 MB/s"),
+            "cpu_details": ("Fixture CPU", "4C / 8T"), "gpu_details": ("Fixture GPU", 20, 2 * 2**30, 8 * 2**30),
+            "io_rates": ("1 MB/s", "2 MB/s", "3 MB/s", "4 MB/s"),
             "cpu_usage": 10, "system_temperature": None, "docker_containers": [], "monitored_services": [],
             "btrfs_device_stats": [{"mount": "/", "status": "errors",
                                     "errors": {"corruption_errs": 5}, "total_errors": 5}],
@@ -62,8 +66,8 @@ class StatsCompositionTests(unittest.TestCase):
     def test_stats_surfaces_a_failing_docker_collector(self):
         fixtures = {
             "memory": (16 * 2**30, 30), "storage_details": [],
-            "cpu_details": ("Fixture CPU", "4C / 8T"), "gpu_details": ("Fixture GPU", 20),
-            "gpu_vram": (2 * 2**30, 8 * 2**30), "io_rates": ("1 MB/s", "2 MB/s", "3 MB/s", "4 MB/s"),
+            "cpu_details": ("Fixture CPU", "4C / 8T"), "gpu_details": ("Fixture GPU", 20, 2 * 2**30, 8 * 2**30),
+            "io_rates": ("1 MB/s", "2 MB/s", "3 MB/s", "4 MB/s"),
             "cpu_usage": 10, "system_temperature": None, "monitored_services": [],
         }
         def fixture_read(path):
@@ -72,7 +76,7 @@ class StatsCompositionTests(unittest.TestCase):
             for name, value in fixtures.items():
                 stack.enter_context(patch.object(agent, name, return_value=value))
             stack.enter_context(patch.object(agent, "read", side_effect=lambda path, *_args: fixture_read(path)))
-            stack.enter_context(patch.object(agent.shutil, "which", return_value="/usr/bin/docker"))
+            stack.enter_context(patch.object(agent, "docker_installed", return_value=True))
             stack.enter_context(patch.object(agent, "docker_containers",
                                             side_effect=RuntimeError("Docker status check failed")))
             data = agent.stats()
@@ -84,20 +88,20 @@ class StatsCompositionTests(unittest.TestCase):
     def test_stats_keeps_healthy_and_absent_docker_collectors_green(self):
         base = {
             "memory": (16 * 2**30, 30), "storage_details": [],
-            "cpu_details": ("Fixture CPU", "4C / 8T"), "gpu_details": ("Fixture GPU", 20),
-            "gpu_vram": (2 * 2**30, 8 * 2**30), "io_rates": ("1 MB/s", "2 MB/s", "3 MB/s", "4 MB/s"),
+            "cpu_details": ("Fixture CPU", "4C / 8T"), "gpu_details": ("Fixture GPU", 20, 2 * 2**30, 8 * 2**30),
+            "io_rates": ("1 MB/s", "2 MB/s", "3 MB/s", "4 MB/s"),
             "cpu_usage": 10, "system_temperature": None, "monitored_services": [],
             "docker_containers": [],
         }
-        for which, status in (("/usr/bin/docker", "ok"), (None, "absent")):
-            with self.subTest(which=which):
+        for installed, status in ((True, "ok"), (False, "absent")):
+            with self.subTest(installed=installed):
                 def fixture_read(path):
                     return 'PRETTY_NAME="Fixture OS"' if path == "/etc/os-release" else "1234 0"
                 with ExitStack() as stack:
                     for name, value in base.items():
                         stack.enter_context(patch.object(agent, name, return_value=value))
                     stack.enter_context(patch.object(agent, "read", side_effect=lambda path, *_args: fixture_read(path)))
-                    stack.enter_context(patch.object(agent.shutil, "which", return_value=which))
+                    stack.enter_context(patch.object(agent, "docker_installed", return_value=installed))
                     data = agent.stats()
                 self.assertTrue(data["online"])
                 self.assertEqual(data["containers"], [])
@@ -187,20 +191,19 @@ class LiveTelemetryTests(unittest.TestCase):
         self.assertEqual(agent.busy_percent(counters["cpu"], agent.parse_proc_stat(self.STAT_AFTER)["cpu"]), 50)
 
     def test_live_payload_reports_rates_cores_and_busiest_processes(self):
-        before = self.sample(10, self.STAT_BEFORE, {1: ("init", 10, 100), 7: ("game server", 100, 1000), 9: ("old", 5, 1)},
+        before = self.sample(10, self.STAT_BEFORE, {1: (b"init", 10, 100), 7: (b"game server", 100, 1000), 9: (b"old", 5, 1)},
                              net=(1000, 2000), disk=(0, 4096))
-        after = self.sample(12, self.STAT_AFTER, {1: ("init", 15, 100), 7: ("game server", 250, 1000), 9: ("reused", 50, 1)},
+        after = self.sample(12, self.STAT_AFTER, {1: (b"init", 15, 100), 7: (b"game server", 250, 1000), 9: (b"reused", 50, 1)},
                             net=(5000, 2000), disk=(0, 8192))
         meminfo = {"MemTotal": 1000 * 4096, "MemAvailable": 250 * 4096, "SwapTotal": 100, "SwapFree": 75}
         with patch.object(agent, "meminfo", return_value=meminfo), \
-                patch.object(agent, "gpu_load", return_value=12), \
-                patch.object(agent, "gpu_vram", return_value=(1, 4)), \
+                patch.object(agent, "gpu_metrics", return_value=(12, 1, 4)), \
                 patch.object(agent, "system_temperature", return_value=55), \
                 patch.object(agent, "load_average", return_value=[1.0, 0.5, 0.25]), \
                 patch.object(agent.os, "sysconf", return_value=4096):
             live = agent.live_payload(before, after)
         self.assertEqual((live["cpu"], live["cores"]), (50, [75, 25]))
-        self.assertEqual((live["memory"], live["swap"], live["gpu_vram"]), (75, 25, 25))
+        self.assertEqual((live["memory"], live["swap"], live["gpu"], live["gpu_vram"]), (75, 25, 12, 25))
         self.assertEqual((live["net_rx"], live["net_tx"], live["disk_write"]), (2000, 0, 2048))
         # The reused PID is a new process, so only processes seen in both samples rank.
         self.assertEqual([(p["name"], p["cpu"], p["memory"]) for p in live["processes"]],
@@ -234,5 +237,17 @@ class LiveTelemetryTests(unittest.TestCase):
         self.assertEqual(json.loads(handler.wfile.getvalue())["cpu"], 5)
 
     def test_process_share_never_exceeds_the_whole_machine(self):
-        ranked = agent.top_processes({1: ("busy", 0, 0)}, {1: ("busy", 105, 0)}, 100, 0, 4096)
+        ranked = agent.top_processes({1: (b"busy", 0, 0)}, {1: (b"busy", 105, 0)}, 100, 0, 4096)
         self.assertEqual(ranked[0]["cpu"], 100.0)
+
+    def test_processes_are_sampled_as_bytes_and_only_ranked_names_are_decoded(self):
+        # utime and stime are stat fields 14 and 15, rss is field 24.
+        tail = b" S " + b" ".join(str(n).encode() for n in range(1, 30)) + b"\n"
+        stats = {"/proc/42/stat": b"42 (we(ird) n\xffme)" + tail, "/proc/7/stat": b"7 (short"}
+        with patch.object(agent.os, "listdir", return_value=["42", "7", "self"]), \
+                patch.object(agent, "open", side_effect=lambda path, _mode: mock_open(read_data=stats[path])(),
+                             create=True):
+            processes = agent.sample_processes()
+        self.assertEqual(processes, {42: (b"we(ird) n\xffme", 11 + 12, 21)})
+        ranked = agent.top_processes({42: (b"we(ird) n\xffme", 0, 21)}, processes, 100, 0, 4096)
+        self.assertEqual(ranked[0]["name"], "we(ird) n\ufffdme")

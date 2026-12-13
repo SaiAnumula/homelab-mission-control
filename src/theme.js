@@ -15,10 +15,8 @@ export const THEME_COLOR_DARK = '#07100e'
  */
 export function readPreference(storage) {
   try {
-    if (!storage || typeof storage.getItem !== 'function') return 'auto'
-    const value = storage.getItem(STORAGE_KEY)
-    if (value === 'light' || value === 'dark') return value
-    return 'auto'
+    const value = storage?.getItem?.(STORAGE_KEY)
+    return value === 'light' || value === 'dark' ? value : 'auto'
   } catch {
     return 'auto'
   }
@@ -46,18 +44,10 @@ export function nextMode(mode) {
  */
 export function savePreference(storage, mode) {
   try {
-    if (!storage) return
-    if (mode === 'light' || mode === 'dark') {
-      if (typeof storage.setItem === 'function') {
-        storage.setItem(STORAGE_KEY, mode)
-      }
-    } else {
-      if (typeof storage.removeItem === 'function') {
-        storage.removeItem(STORAGE_KEY)
-      }
-    }
+    if (mode === 'light' || mode === 'dark') storage?.setItem?.(STORAGE_KEY, mode)
+    else storage?.removeItem?.(STORAGE_KEY)
   } catch {
-    // ignore storage errors (e.g. private mode or quota errors)
+    // Storage can be unavailable in private browsing; the choice still applies for this visit.
   }
 }
 
@@ -81,49 +71,20 @@ export function describe(mode) {
  * @returns {void}
  */
 export function applyTheme(doc, mode) {
-  if (!doc || !doc.documentElement) return
-
-  if (mode === 'light' || mode === 'dark') {
-    if (typeof doc.documentElement.setAttribute === 'function') {
-      doc.documentElement.setAttribute('data-theme', mode)
-    }
-  } else {
-    if (typeof doc.documentElement.removeAttribute === 'function') {
-      doc.documentElement.removeAttribute('data-theme')
-    }
-  }
+  const root = doc?.documentElement
+  if (!root) return
+  const forced = mode === 'light' || mode === 'dark'
+  if (forced) root.setAttribute?.('data-theme', mode)
+  else root.removeAttribute?.('data-theme')
 
   try {
-    if (typeof doc.querySelectorAll === 'function') {
-      const metaTags = Array.from(doc.querySelectorAll('meta[name="theme-color"]'))
-      if (metaTags.length > 0) {
-        if (mode === 'light') {
-          for (const meta of metaTags) {
-            if (typeof meta.setAttribute === 'function') {
-              meta.setAttribute('content', THEME_COLOR_LIGHT)
-            }
-          }
-        } else if (mode === 'dark') {
-          for (const meta of metaTags) {
-            if (typeof meta.setAttribute === 'function') {
-              meta.setAttribute('content', THEME_COLOR_DARK)
-            }
-          }
-        } else {
-          for (const meta of metaTags) {
-            if (typeof meta.getAttribute === 'function' && typeof meta.setAttribute === 'function') {
-              const media = meta.getAttribute('media') || ''
-              if (media.includes('light')) {
-                meta.setAttribute('content', THEME_COLOR_LIGHT)
-              } else if (media.includes('dark')) {
-                meta.setAttribute('content', THEME_COLOR_DARK)
-              }
-            }
-          }
-        }
-      }
+    for (const meta of Array.from(doc.querySelectorAll?.('meta[name="theme-color"]') ?? [])) {
+      // Auto restores each tag to the scheme its media query targets.
+      const scheme = forced ? mode : meta.getAttribute?.('media') ?? ''
+      if (scheme.includes('light')) meta.setAttribute?.('content', THEME_COLOR_LIGHT)
+      else if (scheme.includes('dark')) meta.setAttribute?.('content', THEME_COLOR_DARK)
     }
   } catch {
-    // ignore non-critical meta tag update failures
+    // Theme-color tags are cosmetic; a failure must not block the theme change.
   }
 }

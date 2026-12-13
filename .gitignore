@@ -15,6 +15,7 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+.claude/
 
 # Test and package-manager output
 coverage/

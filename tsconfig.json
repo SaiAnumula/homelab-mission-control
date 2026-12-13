@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "strictNullChecks": true
   },
-  "include": ["src", "server.js", "telemetry.js"]
+  "include": ["src"]
 }

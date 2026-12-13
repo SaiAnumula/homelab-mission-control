@@ -9,15 +9,25 @@ from unittest.mock import Mock, patch
 from deploy import dashboard_server
 
 
-class AggregateDevicesTests(unittest.TestCase):
-    def test_missing_endpoint_reports_offline_without_network(self):
-        device = {"id": "ghost", "name": "Ghost", "endpoint": ""}
-        result = dashboard_server.fetch_device(device)
-        self.assertFalse(result["online"])
-        self.assertEqual(result["error"], "Endpoint not configured")
-        self.assertEqual(result["usage"], {})
-        self.assertEqual(result["specs"], {})
+class DemoDeviceTests(unittest.TestCase):
+    def test_devices_without_an_agent_serve_demo_data_without_network(self):
+        for endpoint in ("", "demo", None):
+            device = {"id": "ghost", "name": "Ghost", "type": "server"}
+            if endpoint is not None:
+                device["endpoint"] = endpoint
+            with self.subTest(endpoint=endpoint), patch.object(dashboard_server, "open_endpoint") as request:
+                dashboard_server.validate_devices([device])
+                result = dashboard_server.fetch_device(device)
+                live = dashboard_server.fetch_live(device)
+                request.assert_not_called()
+            self.assertEqual((result["online"], result["demo"], result["status"]), (True, True, "up"))
+            self.assertEqual(result["name"], "Ghost")
+            self.assertEqual(dashboard_server.validate_stats(result)["online"], True)
+            self.assertEqual(dashboard_server.validate_live(live)["memory_total"], 32 * 2**30)
+            self.assertTrue(all(0 <= core <= 100 for core in live["cores"]))
 
+    def test_demo_devices_never_need_health_checks(self):
+        self.assertFalse(dashboard_server.check_health({"id": "ghost", "name": "Ghost", "endpoint": "demo"}))
 
 
 class FetchDeviceEndpointTests(unittest.TestCase):

@@ -1,20 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, AlertTriangle, Clock3, Laptop, Monitor, Server } from 'lucide-react'
+import { Activity, AlertTriangle, Clock3, Server } from 'lucide-react'
 import { deviceStatus } from '../polling.js'
+import { clock, deviceNotice, formatUptime, icons, showLabel } from '../device.js'
 import { alertCount, hostShortcut, selectedIndex } from './focus.js'
 import { Metrics, Trace, reading } from './metrics.jsx'
 import { Inventory } from './inventory.jsx'
 
-const icons = { pc: Monitor, server: Server, laptop: Laptop }
 const metrics = { cpu: 'CPU', memory: 'Mem', gpu: 'GPU', temperature: 'Temp' }
-const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' })
 const checkedTime = date => Number.isFinite(Date.parse(date)) ? clock.format(new Date(date)) : 'Waiting'
-
-function formatUptime(seconds) {
-  const days = Math.floor(seconds / 86400)
-  const hours = Math.floor((seconds % 86400) / 3600)
-  return days ? `${days}d ${hours}h` : `${hours}h ${Math.floor((seconds % 3600) / 60)}m`
-}
 
 function hostData(device, stale, sample, series) {
   const status = deviceStatus(device, stale)
@@ -95,11 +88,12 @@ function Fleet({ hosts, index }) {
 
 function Host({ host, index }) {
   const { device, status, outdated, live } = host
+  const notice = deviceNotice(device, status, 'Waiting for fresh telemetry')
   return <article role="tabpanel" id="host-panel" aria-labelledby={`host-tab-${index}`} tabIndex={0}>
     <div className="host-head">
       <h2>{device.name}</h2>
       {device.demo && <span className="demo">Demo data</span>}
-      {device.label && !(device.demo && device.label.toLowerCase() === 'demo') && <b>{device.label}</b>}
+      {showLabel(device) && <b>{device.label}</b>}
       <Status status={status} />
       <div className="system">
         {device.os && <span>{device.os}</span>}
@@ -110,8 +104,8 @@ function Host({ host, index }) {
         <span>Last checked {checkedTime(device.checkedAt)}</span>
       </div>
     </div>
-    {(outdated || (device.error && device.docker_status !== 'error')) && <div className="notice warn" role="status">
-      {device.error || (status === 'down' ? 'Host unreachable' : 'Waiting for fresh telemetry')}.
+    {notice && <div className="notice warn" role="status">
+      {notice}.
       {outdated && ' Readings may be outdated.'}
       {outdated && Number.isFinite(Date.parse(device.lastGoodAt ?? '')) && ` Last telemetry ${new Date(device.lastGoodAt).toLocaleString()}`}
     </div>}

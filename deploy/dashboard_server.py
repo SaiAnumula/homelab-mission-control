@@ -5,11 +5,13 @@ import json
 import logging
 import math
 import os
+import random
 import socket
 import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -18,7 +20,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 DEVICES = Path(os.environ.get("MISSION_CONTROL_DEVICES", ROOT / "devices.json"))
-DIST = ROOT / "dist"
+DIST = Path(os.environ.get("MISSION_CONTROL_DIST", ROOT / "dist"))
 MAX_FETCH_WORKERS = 8
 LOGGER = logging.getLogger(__name__)
 def resolve_disk_thresholds(warn_raw=None, crit_raw=None, default_warn=80.0, default_crit=90.0):
@@ -102,7 +104,7 @@ def validate_devices(data):
             if key in device and not isinstance(device[key], str):
                 raise ConfigurationError(f"Device {index + 1} {key} must be a string")
         endpoint = device.get("endpoint", "").strip()
-        if endpoint and endpoint != "local":
+        if endpoint not in ("", "local", "demo"):
             try:
                 parsed = urlsplit(endpoint)
                 port = parsed.port
@@ -254,16 +256,105 @@ def read_stats(request, timeout):
 
 
 def agent_base(device):
+    """The agent URL for a device, or "" for a demo device."""
     endpoint = (device.get("endpoint") or "").strip().rstrip("/")
     if endpoint == "local":
         return f"http://127.0.0.1:{os.environ.get('MISSION_CONTROL_PORT', '4242')}"
-    return endpoint
+    return "" if endpoint == "demo" else endpoint
+
+
+def _demo_variant(device):
+    return zlib.crc32(device["id"].encode()) % 3
+
+
+def demo_stats(device):
+    """Synthetic telemetry for a device without an agent endpoint."""
+    cpu, memory, disk = ((21, 44, 61), (34, 58, 47), (16, 37, 28))[_demo_variant(device)]
+    server = device.get("type") == "server"
+    drives = [{"name": "nvme0n1", "device": "/dev/nvme0n1", "model": "Samsung 980 Pro",
+               "capacity": "2 TB" if server else "1 TB", "size_bytes": 2e12 if server else 1e12,
+               "mount": "/", "used_bytes": None, "usage": disk, "health": "healthy", "primary": True}]
+    if server:
+        drives.append({"name": "sda", "device": "/dev/sda", "model": "Seagate IronWolf", "capacity": "4 TB",
+                       "size_bytes": 4e12, "mount": "/mnt/storage", "used_bytes": None, "usage": 38,
+                       "health": "healthy", "primary": False})
+    return {
+        "online": True,
+        "demo": True,
+        "os": "Ubuntu Server 24.04" if server else "Ubuntu 24.04 LTS",
+        "uptime": 1450920 if server else 341880,
+        "specs": {
+            "cpu": "Intel Xeon E-2236" if server else "Intel Core i7",
+            "cores": "6C / 12T" if server else "8C / 16T",
+            "memory": "32 GB" if server else "16 GB",
+            "disk": "2 TB" if server else "1 TB",
+            "gpu": "Headless" if server else "Intel Iris Xe",
+            "vram": None if server else "1.2 / 8 GB",
+        },
+        "usage": {
+            "cpu": cpu, "memory": memory, "disk": disk,
+            "gpu": None if server else 23,
+            "gpu_vram": None if server else 15,
+            "temperature": 42 if server else 48,
+            "net_rx_rate": "4.8 MB/s" if server else "850 KB/s",
+            "net_tx_rate": "2.1 MB/s" if server else "120 KB/s",
+            "disk_read_rate": "12 MB/s" if server else "0 B/s",
+            "disk_write_rate": "34 MB/s" if server else "45 KB/s",
+        },
+        "drives": drives,
+        "containers": [],
+        "services": [],
+    }
+
+
+def demo_live(device, now=time.time):
+    """Synthetic fast metrics that drift smoothly, so demo graphs move."""
+    server = device.get("type") == "server"
+    t = now()
+    phase = _demo_variant(device)
+
+    def wave(period, offset, low, high):
+        return low + (high - low) * (0.5 + 0.5 * math.sin(t / period + offset + phase))
+
+    cores = [round(min(100, max(0, wave(3 + core % 5, core, 2, 45 if server else 80) + random.uniform(-6, 6))))
+             for core in range(12 if server else 16)]
+    cpu = round(sum(cores) / len(cores))
+    memory_total = (32 if server else 16) * 2**30
+    processes = [
+        {"pid": 1201, "name": "jellyfin" if server else "firefox", "cpu": round(wave(3, 0, 1, 20), 1), "memory": 6.2},
+        {"pid": 884, "name": "immich-server" if server else "code", "cpu": round(wave(5, 1, 0.5, 9), 1), "memory": 4.1},
+        {"pid": 312, "name": "dockerd", "cpu": round(wave(8, 2, 0.2, 3), 1), "memory": 1.3},
+    ]
+    return {
+        "online": True,
+        "collectedAt": datetime.now(timezone.utc).isoformat(),
+        "cpu": cpu,
+        "cores": cores,
+        "load": [round(cpu / divisor, 2) for divisor in (8, 10, 12)],
+        "memory": round(wave(40, 0, 40, 48)),
+        "memory_used": round(wave(40, 0, 0.4, 0.48) * memory_total),
+        "memory_total": memory_total,
+        "swap": 3 if server else 0,
+        "gpu": None if server else round(wave(5, 1, 5, 60)),
+        "gpu_vram": None if server else 15,
+        "temperature": round(wave(20, 2, 42, 58)),
+        "net_rx": round(wave(4, 0, 2e5, 6e6 if server else 1e6)),
+        "net_tx": round(wave(6, 1, 5e4, 2e6 if server else 2e5)),
+        "disk_read": round(wave(7, 0, 0, 2e7)),
+        "disk_write": round(wave(9, 2, 0, 3e7)),
+        "processes": sorted(processes, key=lambda item: item["cpu"], reverse=True),
+    }
+
+
+def device_result(device, stats):
+    return {**public_device(device), **stats, "status": telemetry_status(stats),
+            "checkedAt": datetime.now(timezone.utc).isoformat()}
 
 
 def fetch_device(device):
     endpoint = agent_base(device)
     if not endpoint:
-        return failed_device(device, "Endpoint not configured")
+        return device_result(device, demo_stats(device))
     try:
         request = urllib.request.Request(f"{endpoint}/api/agent/stats")
         try:
@@ -273,8 +364,7 @@ def fetch_device(device):
                 raise
             LOGGER.warning("Telemetry request timed out for device %r; retrying once", device.get("id"))
             stats = read_stats(request, timeout=3)
-        return {**public_device(device), **stats, "status": telemetry_status(stats),
-                "checkedAt": datetime.now(timezone.utc).isoformat()}
+        return device_result(device, stats)
     except ValueError as error:
         return failed_device(device, error)
     except (OSError, urllib.error.URLError):
@@ -378,17 +468,22 @@ class DeviceMonitor:
             return FAST_RETRY_SECONDS
         return SLOW_RETRY_SECONDS
 
+    def _mark_failed(self, entry, error, reachable=False):
+        """Record a failed check; the caller holds the lock and schedules the next one."""
+        now = self._now()
+        entry["recovering"] = True
+        entry["error"] = error
+        if entry["recovering_since"] is None:
+            entry["recovering_since"] = now
+        if not reachable and entry["failed_since"] is None:
+            entry["failed_since"] = now
+
     def _check(self, entry):
         try:
             self._collect(entry)
         except Exception:
             with self._lock:
-                entry["recovering"] = True
-                entry["error"] = "Telemetry check failed"
-                if entry["failed_since"] is None:
-                    entry["failed_since"] = self._now()
-                if entry["recovering_since"] is None:
-                    entry["recovering_since"] = self._now()
+                self._mark_failed(entry, "Telemetry check failed")
                 entry["due"] = self._now() + self._next_delay(entry)
         finally:
             with self._lock:
@@ -419,13 +514,8 @@ class DeviceMonitor:
                 entry["failed_since"] = None
                 entry["error"] = None
             else:
-                entry["recovering"] = True
-                if entry["recovering_since"] is None:
-                    entry["recovering_since"] = self._now()
-                entry["error"] = ("Telemetry delayed; device responds to health checks" if reachable
-                                  else "Telemetry unavailable; checking connection")
-                if not reachable and entry["failed_since"] is None:
-                    entry["failed_since"] = self._now()
+                self._mark_failed(entry, "Telemetry delayed; device responds to health checks" if reachable
+                                  else "Telemetry unavailable; checking connection", reachable)
             # Timing from completion keeps checks behind agent caches of the same TTL.
             entry["due"] = self._now() + self._next_delay(entry)
 
@@ -507,7 +597,7 @@ class LiveUnsupported(Exception):
 def fetch_live(device):
     endpoint = agent_base(device)
     if not endpoint:
-        raise LiveUnsupported()
+        return demo_live(device)
     try:
         with open_endpoint(f"{endpoint}/api/agent/live", timeout=LIVE_TIMEOUT_SECONDS) as response:
             body = response.read(MAX_RESPONSE_BYTES + 1)
@@ -536,9 +626,11 @@ class LiveMonitor:
         self._submit = submit or self._submit_to_pool
 
     def _submit_to_pool(self, job, entry):
-        if self._pool is None:
-            self._pool = ThreadPoolExecutor(max_workers=MAX_FETCH_WORKERS, thread_name_prefix="live")
-        self._pool.submit(job, entry)
+        with self._lock:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(max_workers=MAX_FETCH_WORKERS, thread_name_prefix="live")
+            pool = self._pool
+        pool.submit(job, entry)
 
     def _poll(self, entry):
         try:
@@ -618,6 +710,11 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        if getattr(self, "path", "").startswith("/api/live"):
+            return
+        super().log_message(format, *args)
 
 
 if __name__ == "__main__":

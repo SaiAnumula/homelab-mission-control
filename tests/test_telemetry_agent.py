@@ -1,5 +1,6 @@
 from tests import safety  # noqa: F401; deny live I/O in targeted test runs
 
+import http.client
 import json
 import os
 import subprocess
@@ -8,7 +9,7 @@ import time
 import unittest
 from collections import namedtuple
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from agent import telemetry_agent
 
@@ -35,9 +36,33 @@ class TelemetryFormattingTests(unittest.TestCase):
         self.assertEqual(telemetry_agent.clean_gpu_name(intel), "UHD Graphics")
 
 
+class StaticInfoTests(unittest.TestCase):
+    def setUp(self):
+        for cached in (telemetry_agent.cpu_details, telemetry_agent.os_name):
+            cached.cache_clear()
+            self.addCleanup(cached.cache_clear)
+
+    @patch.object(telemetry_agent.os, "cpu_count", return_value=2)
+    @patch.object(telemetry_agent, "read")
+    def test_cpu_and_os_details_are_read_once(self, read, _cpu_count):
+        files = {"/proc/cpuinfo": "model name\t: Fixture CPU\nphysical id\t: 0\ncore id\t: 0\n\n",
+                 "/etc/os-release": 'NAME="Fixture"\nPRETTY_NAME="Fixture OS 1"\n'}
+        read.side_effect = files.__getitem__
+        for _ in range(2):
+            self.assertEqual(telemetry_agent.cpu_details(), ("Fixture CPU", "1C / 2T"))
+            self.assertEqual(telemetry_agent.os_name(), "Fixture OS 1")
+        self.assertEqual(read.call_count, 2)
+
+    @patch.object(telemetry_agent.platform, "platform", return_value="Linux-fixture")
+    @patch.object(telemetry_agent, "read", return_value='NAME="Fixture"\nPRETTY_NAME=""\n')
+    def test_os_name_falls_back_to_the_platform_string(self, _read, _platform):
+        self.assertEqual(telemetry_agent.os_name(), "Linux-fixture")
+
+
 class StorageTests(unittest.TestCase):
     def setUp(self):
         telemetry_agent._HEALTH_CACHE = {}
+        telemetry_agent._LSBLK_CACHE = None
 
     def test_disk_usage_status_maps_to_the_playbook_ceilings(self):
         for usage, expected in ((None, None), (0, "ok"), (76, "ok"), (79, "ok"),
@@ -133,6 +158,43 @@ class StorageTests(unittest.TestCase):
         drive = telemetry_agent.storage_details()[0]
 
         self.assertEqual((drive["mount"], drive["usage"], drive["usage_status"]), ("/", 20, "ok"))
+
+    @patch.object(telemetry_agent, "drive_health", return_value="healthy")
+    @patch.object(telemetry_agent.shutil, "disk_usage")
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_lsblk_topology_is_reused_but_usage_stays_fresh(self, run, _which, usage, _health):
+        run.return_value = Completed(json.dumps({"blockdevices": [
+            {"name": "/dev/sda", "type": "disk", "size": 128_000_000_000, "model": "SSD", "mountpoints": ["/"]},
+        ]}), 0)
+        with patch.object(telemetry_agent.time, "monotonic", return_value=1000.0):
+            usage.return_value = Usage(100, 10, 90)
+            self.assertEqual(telemetry_agent.storage_details()[0]["usage"], 10)
+        with patch.object(telemetry_agent.time, "monotonic", return_value=1000.0 + telemetry_agent.LSBLK_INTERVAL_SECONDS - 1):
+            usage.return_value = Usage(100, 95, 5)
+            self.assertEqual(telemetry_agent.storage_details()[0]["usage"], 95)
+        self.assertEqual(run.call_count, 1)
+
+        with patch.object(telemetry_agent.time, "monotonic", return_value=1000.0 + telemetry_agent.LSBLK_INTERVAL_SECONDS):
+            telemetry_agent.storage_details()
+        self.assertEqual(run.call_count, 2)
+
+    @patch.object(telemetry_agent, "drive_health", return_value="healthy")
+    @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 10, 90))
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_failed_lsblk_reports_no_drives_and_is_retried(self, run, _which, _usage, _health):
+        for failure in (subprocess.TimeoutExpired(["lsblk"], 4), OSError("gone"), Completed("not json", 1),
+                        Completed("[]", 0)):
+            with self.subTest(failure=failure):
+                run.side_effect = failure if isinstance(failure, Exception) else None
+                run.return_value = failure
+                self.assertEqual(telemetry_agent.storage_details(), [])
+        run.side_effect = None
+        run.return_value = Completed(json.dumps({"blockdevices": [
+            {"name": "/dev/sda", "type": "disk", "size": 128_000_000_000, "mountpoints": ["/"]},
+        ]}), 0)
+        self.assertEqual([drive["name"] for drive in telemetry_agent.storage_details()], ["sda"])
 
     @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100_000_000_000, 90_000_000_000, 10_000_000_000))
     @patch.object(telemetry_agent.shutil, "which", return_value=None)
@@ -242,6 +304,7 @@ class HealthCacheTests(unittest.TestCase):
 class ConcurrentHealthTests(unittest.TestCase):
     def setUp(self):
         telemetry_agent._HEALTH_CACHE = {}
+        telemetry_agent._LSBLK_CACHE = None
 
     def _run_probe(self, command, **_kwargs):
         """Dispatch on a per-device plan: (sleep, "ok" | "stall" | "empty")."""
@@ -525,6 +588,11 @@ class ProcParsingTests(unittest.TestCase):
 
 
 class ThermalAndGpuTests(unittest.TestCase):
+    def setUp(self):
+        for cached in (telemetry_agent.temperature_sensors, telemetry_agent.pci_gpu_name):
+            cached.cache_clear()
+            self.addCleanup(cached.cache_clear)
+
     @patch.object(telemetry_agent.Path, "glob")
     def test_system_temperature_reads_millidegrees(self, mock_glob):
         from unittest.mock import MagicMock
@@ -538,6 +606,38 @@ class ThermalAndGpuTests(unittest.TestCase):
         mock_glob.return_value = [zone]
 
         self.assertEqual(telemetry_agent.system_temperature(), 45)
+        temp_file.read_text.return_value = "47000"
+        self.assertEqual(telemetry_agent.system_temperature(), 47)
+        # Sensors are discovered once; later rounds only reread the same files.
+        self.assertEqual(mock_glob.call_count, 2)
+
+    def test_system_temperature_prefers_cpu_zones_then_falls_back_to_hwmon(self):
+        def zone(z_type, reading):
+            files = {"type": Mock(**{"exists.return_value": True, "read_text.return_value": z_type}),
+                     "temp": Mock(**{"read_text.return_value": reading})}
+            return Mock(**{"__truediv__": Mock(side_effect=files.__getitem__), "__lt__": Mock(return_value=False)})
+        hwmon = Mock(**{"read_text.return_value": "61000"})
+        for zones, expected in (([zone("acpitz", "30000"), zone("x86_pkg_temp", "52000")], 52),
+                                ([zone("acpitz", "30000"), zone("x86_pkg_temp", "bad")], 30),
+                                ([zone("acpitz", "bad")], 61)):
+            with self.subTest(expected=expected):
+                telemetry_agent.temperature_sensors.cache_clear()
+                with patch.object(telemetry_agent.Path, "glob", side_effect=[zones, [hwmon]]):
+                    self.assertEqual(telemetry_agent.system_temperature(), expected)
+
+    @patch.object(telemetry_agent, "nvidia_smi", return_value={})
+    @patch.object(telemetry_agent, "gpu_metrics", return_value=(None, None, None))
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lspci")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_lspci_gpu_name_is_read_once_and_failures_are_retried(self, run, _which, _metrics, _nvidia):
+        run.side_effect = subprocess.TimeoutExpired(["lspci"], 3)
+        self.assertEqual(telemetry_agent.gpu_details()[0], "Integrated / unavailable")
+        run.side_effect = None
+        run.return_value = Completed("03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] "
+                                     "Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] [1002:7550]\n", 0)
+        for _ in range(2):
+            self.assertEqual(telemetry_agent.gpu_details()[0], "Radeon RX 9070/9070 XT/9070 GRE")
+        self.assertEqual(run.call_count, 2)
 
     @patch.object(telemetry_agent.shutil, "which", return_value=None)
     @patch.object(telemetry_agent.Path, "glob")
@@ -550,31 +650,58 @@ class ThermalAndGpuTests(unittest.TestCase):
         metric.read_text.side_effect = err
         mock_glob.return_value = [metric]
 
-        _name, load = telemetry_agent.gpu_details()
+        _name, load, _used, _total = telemetry_agent.gpu_details()
         self.assertEqual(load, 0)
+
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/nvidia-smi")
+    @patch.object(telemetry_agent.Path, "glob", return_value=[])
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_gpu_details_reads_nvidia_name_load_and_vram_in_one_call(self, run, _glob, _which):
+        run.return_value = Completed("NVIDIA GeForce RTX 5070, 37, 2048, 12288\n", 0)
+        self.assertEqual(telemetry_agent.gpu_details(),
+                         ("NVIDIA GeForce RTX 5070", 37, 2048 * 2**20, 12288 * 2**20))
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(telemetry_agent.gpu_metrics(), (37, 2048 * 2**20, 12288 * 2**20))
+        self.assertEqual(run.call_count, 2)
+
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/nvidia-smi")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_nvidia_smi_tolerates_unsupported_fields_and_failures(self, run, _which):
+        run.return_value = Completed("Tesla, Inc. GPU, [N/A], 512, [Not Supported]\n", 0)
+        self.assertEqual(telemetry_agent.nvidia_smi(),
+                         {"name": "Tesla, Inc. GPU", "load": None, "vram_used": 512 * 2**20, "vram_total": None})
+        for result in (Completed("", 0), Completed("GPU, 1, 2, 3\n", 9), Completed("garbage\n", 0)):
+            with self.subTest(result=result):
+                run.return_value = result
+                self.assertEqual(telemetry_agent.nvidia_smi(), {})
+        run.side_effect = subprocess.TimeoutExpired("nvidia-smi", 3)
+        self.assertEqual(telemetry_agent.nvidia_smi(), {})
+
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/nvidia-smi")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_gpu_metrics_skips_nvidia_smi_when_sysfs_answers(self, run, _which):
+        from unittest.mock import MagicMock
+        busy = MagicMock()
+        busy.read_text.return_value = "42"
+        card = MagicMock()
+        files = {"mem_info_vram_used": MagicMock(), "mem_info_vram_total": MagicMock()}
+        files["mem_info_vram_used"].read_text.return_value = "1024"
+        files["mem_info_vram_total"].read_text.return_value = "4096"
+        card.__truediv__.side_effect = files.__getitem__
+        with patch.object(telemetry_agent.Path, "glob", side_effect=[[busy], [card]]):
+            self.assertEqual(telemetry_agent.gpu_metrics(), (42, 1024, 4096))
+        run.assert_not_called()
 
 
 class ContainerAndIoTests(unittest.TestCase):
-    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/docker")
-    @patch.object(telemetry_agent.subprocess, "run")
-    def test_docker_containers_parses_health(self, mock_run, _which):
-        mock_run.return_value = Completed(
-            '{"Names": "web", "State": "running", "Status": "Up 2 hours (healthy)"}\n'
-            '{"Names": "db", "State": "running", "Status": "Up 5 days (unhealthy)"}\n'
-            '{"Names": "worker", "State": "running", "Status": "Up 1 hour (health: starting)"}\n'
-            '{"Names": "cache", "State": "running", "Status": "Up 3 days"}\n'
-            '{"Names": "plex", "State": "exited", "Status": "Exited (0) 3 minutes ago"}\n',
-            0,
-        )
-        containers = telemetry_agent.docker_containers()
-        self.assertEqual(len(containers), 5)
-        self.assertEqual(containers[0]["health"], "healthy")
-        self.assertEqual(containers[1]["health"], "unhealthy")
-        self.assertEqual(containers[2]["health"], "starting")
-        # A running container with no HEALTHCHECK is unverified, not healthy.
-        self.assertEqual(containers[3]["health"], "no_healthcheck")
-        # A stopped container's health is unknown rather than unverified.
-        self.assertIsNone(containers[4]["health"])
+    @patch.object(telemetry_agent.os.path, "exists")
+    @patch.object(telemetry_agent.shutil, "which")
+    def test_docker_counts_as_installed_with_either_the_cli_or_the_socket(self, which, exists):
+        for cli, sock, expected in ((None, False, False), ("/usr/bin/docker", False, True), (None, True, True)):
+            with self.subTest(cli=cli, sock=sock):
+                which.return_value, exists.return_value = cli, sock
+                self.assertEqual(telemetry_agent.docker_installed(), expected)
+        exists.assert_called_with("/var/run/docker.sock")
 
     def test_format_rate(self):
         self.assertEqual(telemetry_agent.format_rate(500), "500 B/s")
@@ -592,49 +719,88 @@ class ContainerAndIoTests(unittest.TestCase):
 
 
 class DockerCollectorStatusTests(unittest.TestCase):
-    """A broken Docker collector must fail loudly, not read as zero containers."""
+    """Containers come from the daemon's socket; a broken collector must fail
+    loudly, not read as zero containers."""
 
-    @patch.object(telemetry_agent.shutil, "which", return_value=None)
-    @patch.object(telemetry_agent.subprocess, "run")
-    def test_host_without_docker_reports_an_empty_inventory(self, run, _which):
+    def setUp(self):
+        self.connection = Mock()
+        self.respond(b"[]")
+        self.UnixHTTPConnection = self.start(patch.object(telemetry_agent, "UnixHTTPConnection",
+                                                          return_value=self.connection))
+        self.docker_installed = self.start(patch.object(telemetry_agent, "docker_installed", return_value=True))
+
+    def start(self, patcher):
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def respond(self, body, status=200):
+        self.connection.getresponse.return_value = Mock(status=status, read=Mock(return_value=body))
+
+    def test_containers_are_read_from_the_socket_with_their_health(self):
+        self.respond(json.dumps([
+            {"Names": ["/web"], "State": "running", "Status": "Up 2 hours (healthy)"},
+            {"Names": ["/db"], "State": "running", "Status": "Up 5 days (unhealthy)"},
+            {"Names": ["/worker"], "State": "running", "Status": "Up 1 hour (health: starting)"},
+            {"Names": ["/cache"], "State": "running", "Status": "Up 3 days"},
+            {"Names": ["/web/db-alias", "/plex"], "State": "exited", "Status": "Exited (0) 3 minutes ago"},
+            {"Names": [], "State": "created", "Status": "Created"},
+        ]).encode())
+
+        containers = telemetry_agent.docker_containers()
+
+        self.assertEqual([(c["name"], c["state"], c["health"]) for c in containers], [
+            ("web", "running", "healthy"),
+            ("db", "running", "unhealthy"),
+            ("worker", "running", "starting"),
+            # A running container with no HEALTHCHECK is unverified, not healthy.
+            ("cache", "running", "no_healthcheck"),
+            # A stopped container's health is unknown rather than unverified.
+            ("plex", "exited", None),
+            ("unknown", "created", None),
+        ])
+        self.assertEqual(containers[0]["status"], "Up 2 hours (healthy)")
+        self.UnixHTTPConnection.assert_called_once_with("/var/run/docker.sock", timeout=4)
+        self.connection.request.assert_called_once_with("GET", "/containers/json?all=1")
+        self.connection.close.assert_called_once()
+
+    def test_host_without_docker_reports_an_empty_inventory(self):
+        self.docker_installed.return_value = False
         self.assertEqual(telemetry_agent.docker_containers(), [])
-        run.assert_not_called()
+        self.UnixHTTPConnection.assert_not_called()
 
-    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/docker")
-    @patch.object(telemetry_agent.subprocess, "run")
-    def test_healthy_daemon_with_zero_containers_is_not_an_error(self, run, _which):
-        run.return_value = Completed("", 0)
+    def test_healthy_daemon_with_zero_containers_is_not_an_error(self):
         self.assertEqual(telemetry_agent.docker_containers(), [])
 
-    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/docker")
-    @patch.object(telemetry_agent.subprocess, "run")
-    def test_daemon_failure_raises_instead_of_returning_empty(self, run, _which):
-        run.return_value = Completed("Cannot connect to the Docker daemon at unix:///private/socket", 1)
+    def test_daemon_error_status_raises_instead_of_returning_empty(self):
+        self.respond(b'{"message": "private daemon detail"}', status=500)
         with self.assertRaises(RuntimeError) as raised:
             telemetry_agent.docker_containers()
-        self.assertIn("Docker status check failed", str(raised.exception))
-        self.assertNotIn("private", str(raised.exception))
+        self.assertEqual(str(raised.exception), "Docker status check failed")
 
-    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/docker")
-    @patch.object(telemetry_agent.subprocess, "run")
-    def test_timeout_and_transport_failures_raise(self, run, _which):
-        for error in (subprocess.TimeoutExpired(["docker"], 4), OSError("private spawn failure")):
+    def test_unreachable_or_hung_daemon_raises_a_sanitized_error(self):
+        for error, message in ((TimeoutError("private timeout"), "Docker status check timed out"),
+                               (ConnectionRefusedError("private /var/run/docker.sock"), "Docker status check failed"),
+                               (PermissionError("private permission"), "Docker status check failed"),
+                               (http.client.RemoteDisconnected("private"), "Docker status check failed")):
             with self.subTest(error=type(error).__name__):
-                run.side_effect = error
+                self.connection.request.side_effect = error
                 with self.assertRaises(RuntimeError) as raised:
                     telemetry_agent.docker_containers()
-                self.assertIn("Docker status check", str(raised.exception))
-                self.assertNotIn("private", str(raised.exception))
+                self.assertEqual(str(raised.exception), message)
+        self.assertEqual(self.connection.close.call_count, 4)
 
-    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/docker")
-    @patch.object(telemetry_agent.subprocess, "run")
-    def test_malformed_output_raises_instead_of_returning_empty(self, run, _which):
-        for stdout in ('{"Names": "web"\n', '"not an object"\n'):
-            with self.subTest(stdout=stdout):
-                run.return_value = Completed(stdout, 0)
+    def test_malformed_output_raises_instead_of_returning_empty(self):
+        for body in (b'[{"Names": ["/web"]', b'"not a list"', b'{"Names": []}', b"[1]", b"\xff"):
+            with self.subTest(body=body):
+                self.respond(body)
                 with self.assertRaises(RuntimeError) as raised:
                     telemetry_agent.docker_containers()
-                self.assertIn("Docker status check returned invalid data", str(raised.exception))
+                self.assertEqual(str(raised.exception), "Docker status check returned invalid data")
+
+    def test_response_read_is_bounded(self):
+        telemetry_agent.docker_containers()
+        response = self.connection.getresponse.return_value
+        response.read.assert_called_once_with(telemetry_agent.DOCKER_MAX_RESPONSE_BYTES)
 
 
 class AgentHandlerRoutingTests(unittest.TestCase):

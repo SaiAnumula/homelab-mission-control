@@ -3,17 +3,20 @@
 
 import errno
 import hashlib
+import http.client
 import json
 import math
 import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -22,6 +25,10 @@ MAX_HEALTH_WORKERS = 8
 # SMART health changes slowly, and probing it every round keeps disks from sleeping.
 SMART_INTERVAL_SECONDS = float(os.environ.get("MISSION_CONTROL_SMART_INTERVAL", "600"))
 SMART_STANDBY_EXIT = 3  # smartctl exit status for a drive it skipped because it was asleep
+# Disks and partitions rarely change, so lsblk's device tree is reused between rounds.
+LSBLK_INTERVAL_SECONDS = 120
+
+
 def resolve_disk_thresholds(warn_raw=None, crit_raw=None, default_warn=80.0, default_crit=90.0):
     """Parse disk pressure ceilings, falling back safely on malformed or inverted overrides."""
     def _parse(raw, fallback):
@@ -49,6 +56,7 @@ DISK_WARNING_PCT, DISK_CRITICAL_PCT = resolve_disk_thresholds(
 _PREV_IO_SAMPLE = None  # (timestamp, rx_bytes, tx_bytes, read_bytes, write_bytes)
 _PREV_CPU_SAMPLE = None  # (timestamp, total_jiffies, idle_jiffies)
 _HEALTH_CACHE = {}  # device path -> (checked_at, status)
+_LSBLK_CACHE = None  # (checked_at, lsblk block devices)
 BTRFS_JOURNAL_INTERVAL_SECONDS = float(os.environ.get("MISSION_CONTROL_BTRFS_JOURNAL_INTERVAL", "60"))
 _BTRFS_STATE_LOCK = threading.Lock()
 _BTRFS_STATE = None  # mount -> {"errors": {...}, "last_error_at": str | None}
@@ -78,17 +86,8 @@ def read(path, default=""):
 
 
 def cpu_sample():
-    lines = read("/proc/stat").splitlines()
-    if not lines:
-        return 0, 0
-    parts = lines[0].split()
-    if len(parts) < 5:
-        return 0, 0
-    fields = [int(value) for value in parts[1:] if value.isdigit()]
-    if len(fields) < 4:
-        return sum(fields), 0
-    idle = fields[3] + (fields[4] if len(fields) > 4 else 0)
-    return sum(fields), idle
+    """Return the machine's (total, idle) jiffies, or (0, 0) when unreadable."""
+    return parse_proc_stat(read("/proc/stat")).get("cpu", (0, 0))
 
 
 def cpu_usage():
@@ -142,6 +141,7 @@ def installed_memory_label(total_bytes):
     return f"{value} GB"
 
 
+@cache
 def cpu_details():
     model = "Unknown CPU"
     physical = set()
@@ -173,33 +173,50 @@ def clean_gpu_name(raw_name):
     return cleaned.strip() or "Integrated / unavailable"
 
 
-def gpu_details():
-    configured_name = os.environ.get("MISSION_CONTROL_GPU_NAME", "").strip()
-    model = "Integrated / unavailable"
-    if shutil.which("nvidia-smi"):
+def nvidia_smi():
+    """Return the first NVIDIA GPU's name, load and VRAM bytes from one nvidia-smi call.
+
+    Returns {} without nvidia-smi or on failure; fields it cannot read are None.
+    """
+    if not shutil.which("nvidia-smi"):
+        return {}
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=3,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    lines = result.stdout.splitlines()
+    if result.returncode != 0 or not lines:
+        return {}
+    # The name comes first and may itself contain commas.
+    parts = [part.strip() for part in lines[0].rsplit(",", 3)]
+    if len(parts) != 4:
+        return {}
+
+    def number(text):
         try:
-            result = subprocess.run(
-                ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-                capture_output=True, text=True, timeout=3,
-            )
-            if result.returncode == 0 and result.stdout.strip():
-                model = result.stdout.splitlines()[0].strip()
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    if model == "Integrated / unavailable" and shutil.which("lspci"):
-        try:
-            result = subprocess.run(["lspci", "-nn"], capture_output=True, text=True, timeout=3)
-            for line in result.stdout.splitlines():
-                if "VGA compatible controller" in line or "3D controller" in line:
-                    model = clean_gpu_name(line)
-                    break
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    return configured_name or model, gpu_load()
+            return float(text)
+        except ValueError:
+            return None  # "[N/A]" or "[Not Supported]"
+
+    load, used, total = (number(part) for part in parts[1:])
+    return {
+        "name": parts[0] or None,
+        "load": round(load) if load is not None else None,
+        "vram_used": int(used * 1024 * 1024) if used is not None else None,
+        "vram_total": int(total * 1024 * 1024) if total is not None else None,
+    }
 
 
-def gpu_load():
-    """Return GPU busy percent from sysfs or nvidia-smi, or None."""
+def gpu_metrics(nvidia=None):
+    """Return (load_percent, vram_used_bytes, vram_total_bytes), each possibly None.
+
+    Linux sysfs (AMD) comes first. nvidia-smi fills what sysfs lacks and runs
+    at most once: pass an earlier nvidia_smi() result to reuse it.
+    """
     load = None
     for metric in Path("/sys/class/drm").glob("card[0-9]*/device/gpu_busy_percent"):
         try:
@@ -211,47 +228,57 @@ def gpu_load():
                 break
         except ValueError:
             pass
-    if load is None and shutil.which("nvidia-smi"):
-        try:
-            result = subprocess.run(
-                ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
-                capture_output=True, text=True, timeout=3,
-            )
-            value = result.stdout.splitlines()[0].strip()
-            if result.returncode == 0 and value:
-                load = round(float(value))
-        except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
-            pass
-    return load
-
-
-def gpu_vram():
-    """Return (vram_used_bytes, vram_total_bytes) or (None, None)."""
+    used = total = None
     for card in Path("/sys/class/drm").glob("card[0-9]*/device"):
         used_p = card / "mem_info_vram_used"
         total_p = card / "mem_info_vram_total"
         if used_p.exists() and total_p.exists():
             try:
-                used = int(used_p.read_text().strip())
-                total = int(total_p.read_text().strip())
-                if total > 0:
-                    return used, total
+                card_used = int(used_p.read_text().strip())
+                card_total = int(total_p.read_text().strip())
             except (OSError, ValueError):
-                pass
-    if shutil.which("nvidia-smi"):
+                continue
+            if card_total > 0:
+                used, total = card_used, card_total
+                break
+    if load is None or total is None:
+        if nvidia is None:
+            nvidia = nvidia_smi()
+        if load is None:
+            load = nvidia.get("load")
+        if total is None:
+            used, total = nvidia.get("vram_used"), nvidia.get("vram_total")
+    return load, used, total
+
+
+@cache
+def pci_gpu_name():
+    """Return the first display controller lspci lists, or None.
+
+    The hardware cannot change while the agent runs, so the answer is cached.
+    A failed lspci raises instead, which ``cache`` does not store, so the next
+    round tries again.
+    """
+    if not shutil.which("lspci"):
+        return None
+    result = subprocess.run(["lspci", "-nn"], capture_output=True, text=True, timeout=3)
+    for line in result.stdout.splitlines():
+        if "VGA compatible controller" in line or "3D controller" in line:
+            return clean_gpu_name(line)
+    return None
+
+
+def gpu_details():
+    """Return (model, load_percent, vram_used_bytes, vram_total_bytes)."""
+    configured_name = os.environ.get("MISSION_CONTROL_GPU_NAME", "").strip()
+    nvidia = nvidia_smi()
+    model = nvidia.get("name")
+    if not model:
         try:
-            result = subprocess.run(
-                ["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
-                capture_output=True, text=True, timeout=3,
-            )
-            if result.returncode == 0 and result.stdout.strip():
-                line = result.stdout.splitlines()[0]
-                parts = [p.strip() for p in line.split(",")]
-                if len(parts) >= 2:
-                    return int(float(parts[0]) * 1024 * 1024), int(float(parts[1]) * 1024 * 1024)
-        except (OSError, subprocess.TimeoutExpired, ValueError):
-            pass
-    return None, None
+            model = pci_gpu_name()
+        except (OSError, subprocess.TimeoutExpired):
+            model = None
+    return (configured_name or model or "Integrated / unavailable", *gpu_metrics(nvidia))
 
 
 def decimal_capacity(size_bytes):
@@ -370,6 +397,31 @@ def _is_boot_mount(mount):
     return mount in ("/boot", "/efi") or mount.startswith("/boot/")
 
 
+def block_devices():
+    """Return lsblk's device tree, reused for ``LSBLK_INTERVAL_SECONDS``.
+
+    A failed lsblk returns [] and is not cached, so the next round retries.
+    Usage and SMART health are read fresh by the caller on their own schedules.
+    """
+    global _LSBLK_CACHE
+    now = time.monotonic()
+    if _LSBLK_CACHE is not None and now - _LSBLK_CACHE[0] < LSBLK_INTERVAL_SECONDS:
+        return _LSBLK_CACHE[1]
+    try:
+        result = subprocess.run(
+            ["lsblk", "--json", "--bytes", "--paths", "--output",
+             "NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL,TRAN"],
+            capture_output=True, text=True, timeout=4,
+        )
+        payload = json.loads(result.stdout)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    _LSBLK_CACHE = (now, payload.get("blockdevices", []))
+    return _LSBLK_CACHE[1]
+
+
 def storage_details():
     """Return physical disks, with the root filesystem's disk listed first."""
     if not shutil.which("lsblk"):
@@ -382,18 +434,8 @@ def storage_details():
             "usage": usage, "usage_status": disk_usage_status(usage),
             "health": "unavailable", "primary": True,
         }]
-    try:
-        result = subprocess.run(
-            ["lsblk", "--json", "--bytes", "--paths", "--output",
-             "NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL,TRAN"],
-            capture_output=True, text=True, timeout=4,
-        )
-        payload = json.loads(result.stdout)
-    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
-        return []
-
     candidate_drives = []
-    for disk in payload.get("blockdevices", []):
+    for disk in block_devices():
         if disk.get("type") != "disk" or disk.get("name", "").startswith(("/dev/loop", "/dev/zram")):
             continue
         descendants = list(_walk_devices(disk.get("children", [])))
@@ -410,10 +452,9 @@ def storage_details():
             "primary": "/" in mountpoints, "mountpoints": mountpoints,
         })
     health = collect_drive_health(candidate_drives)
-    drives = []
     for candidate in candidate_drives:
         measured = []
-        for mount in candidate["mountpoints"]:
+        for mount in candidate.pop("mountpoints"):
             try:
                 totals = shutil.disk_usage(mount)
             except OSError:
@@ -431,65 +472,97 @@ def storage_details():
                 shown = entry
         candidate["mount"], candidate["used_bytes"], candidate["usage"], candidate["usage_status"] = shown
         candidate["health"] = health.get(candidate["device"], "unavailable")
-        drives.append({
-            "name": candidate["name"], "device": candidate["device"], "model": candidate["model"],
-            "capacity": candidate["capacity"], "size_bytes": candidate["size_bytes"],
-            "mount": candidate["mount"], "used_bytes": candidate["used_bytes"],
-            "usage": candidate["usage"], "usage_status": candidate["usage_status"],
-            "health": candidate["health"], "primary": candidate["primary"],
-        })
-    return sorted(drives, key=lambda drive: (not drive["primary"], drive["name"]))
+    return sorted(candidate_drives, key=lambda drive: (not drive["primary"], drive["name"]))
+
+
+DOCKER_SOCKET = "/var/run/docker.sock"
+DOCKER_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+
+
+class UnixHTTPConnection(http.client.HTTPConnection):
+    """HTTP over a Unix socket, which is how the Docker daemon listens locally."""
+
+    def __init__(self, path, timeout):
+        super().__init__("localhost", timeout=timeout)
+        self.socket_path = path
+
+    def connect(self):
+        # close() releases this socket even when connect() fails.
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.socket_path)
+
+
+def docker_socket_path():
+    host = os.environ.get("DOCKER_HOST", "").strip()
+    if host.startswith("unix://"):
+        return host.removeprefix("unix://") or DOCKER_SOCKET
+    return DOCKER_SOCKET
+
+
+def docker_installed():
+    return bool(shutil.which("docker")) or os.path.exists(docker_socket_path())
+
+
+def container_health(state, status):
+    """Read health from Docker's status text, e.g. "Up 2 hours (healthy)"."""
+    if "(healthy)" in status:
+        return "healthy"
+    if "(unhealthy)" in status:
+        return "unhealthy"
+    if "(health: starting)" in status:
+        return "starting"
+    # A running container Docker never probed (no HEALTHCHECK in its image)
+    # must not read as verified-healthy; unknown stays visibly unverified
+    # instead of degrading the device.
+    return "no_healthcheck" if state == "running" else None
 
 
 def docker_containers():
     """Return containers, or raise when an installed Docker cannot be read.
 
     A host without Docker is a supported configuration and yields an empty
-    list. Docker that is installed but fails, times out or prints malformed
-    output raises ``RuntimeError`` with a fixed, sanitized message so the
-    stats payload can distinguish a broken collector from an empty host
+    list. Docker that is installed but unreachable, slow or answering with
+    malformed data raises ``RuntimeError`` with a fixed, sanitized message so
+    the stats payload can distinguish a broken collector from an empty host
     instead of showing the same healthy green as a genuinely idle machine.
+    The daemon's API is read straight from its socket, so no ``docker ps``
+    process is spawned each round.
     """
-    if not shutil.which("docker"):
+    if not docker_installed():
         return []
+    connection = UnixHTTPConnection(docker_socket_path(), timeout=4)
     try:
-        result = subprocess.run(
-            ["docker", "ps", "-a", "--format", "{{json .}}"],
-            capture_output=True, text=True, timeout=4,
-        )
-    except subprocess.TimeoutExpired as error:
+        connection.request("GET", "/containers/json?all=1")
+        response = connection.getresponse()
+        # An oversized answer is cut off here and then fails to parse.
+        body = response.read(DOCKER_MAX_RESPONSE_BYTES)
+    except TimeoutError as error:
         raise RuntimeError("Docker status check timed out") from error
-    except OSError as error:
-        raise RuntimeError("Docker status check failed to run") from error
-    if result.returncode:
+    except (OSError, http.client.HTTPException) as error:
+        raise RuntimeError("Docker status check failed") from error
+    finally:
+        connection.close()
+    if response.status != 200:
         raise RuntimeError("Docker status check failed")
+    try:
+        items = json.loads(body)
+    except ValueError as error:
+        raise RuntimeError("Docker status check returned invalid data") from error
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise RuntimeError("Docker status check returned invalid data")
     containers = []
-    for line in result.stdout.splitlines():
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise RuntimeError("Docker status check returned invalid data") from error
-        if not isinstance(item, dict):
-            raise RuntimeError("Docker status check returned invalid data")
-        state = item.get("State", "unknown").lower()
-        status_str = item.get("Status", "")
-        health = None
-        if "(healthy)" in status_str:
-            health = "healthy"
-        elif "(unhealthy)" in status_str:
-            health = "unhealthy"
-        elif "(health: starting)" in status_str:
-            health = "starting"
-        elif state == "running":
-            # A running container Docker never probed (no HEALTHCHECK in its
-            # image) must not read as verified-healthy; unknown stays visibly
-            # unverified instead of degrading the device.
-            health = "no_healthcheck"
+    for item in items:
+        raw_names = item.get("Names")
+        names = [str(name).removeprefix("/") for name in raw_names] if isinstance(raw_names, list) else []
+        state = str(item.get("State") or "unknown").lower()
+        status = str(item.get("Status") or "")
         containers.append({
-            "name": item.get("Names", "unknown"),
+            # Legacy --link aliases look like "other/alias"; docker ps hides them too.
+            "name": next((name for name in names if "/" not in name), "unknown"),
             "state": state,
-            "status": status_str,
-            "health": health,
+            "status": status,
+            "health": container_health(state, status),
         })
     return containers
 
@@ -689,35 +762,47 @@ def btrfs_device_stats():
     return results
 
 
+def _sysfs_degrees(path):
+    """Read a sysfs temperature (millidegrees, or degrees on some drivers) as
+    whole degrees Celsius, or None when unreadable or implausible."""
+    try:
+        raw = path.read_text().strip()
+    except OSError:
+        return None
+    if not raw.lstrip("-").isdigit():
+        return None
+    value = int(raw)
+    degrees = round(value / 1000) if abs(value) > 200 else value
+    return degrees if 0 <= degrees <= 135 else None
+
+
+@cache
+def temperature_sensors():
+    """Return sysfs temperature files in the order they should be tried.
+
+    CPU-like thermal zones come first, then other zones, then hwmon inputs.
+    Sensors are fixed once drivers load, so discovery runs once instead of
+    globbing sysfs on every one-second live round.
+    """
+    zones = []
+    for zone in sorted(Path("/sys/class/thermal").glob("thermal_zone*")):
+        type_path = zone / "type"
+        try:
+            z_type = type_path.read_text().strip().lower() if type_path.exists() else ""
+        except OSError:
+            continue
+        cpu_like = any(k in z_type for k in ("pkg", "core", "cpu", "k10", "soc"))
+        zones.append((not cpu_like, zone / "temp"))
+    zones.sort(key=lambda item: item[0])  # stable: keeps zone order within each group
+    return (*(path for _rank, path in zones), *Path("/sys/class/hwmon").glob("hwmon*/temp*_input"))
+
+
 def system_temperature():
     """Return CPU/package temperature in degrees Celsius, or None."""
-    candidates = []
-    for path in sorted(Path("/sys/class/thermal").glob("thermal_zone*")):
-        try:
-            z_type = (path / "type").read_text().strip().lower() if (path / "type").exists() else ""
-            raw = (path / "temp").read_text().strip()
-            if raw.lstrip("-").isdigit():
-                val = int(raw)
-                deg = round(val / 1000) if abs(val) > 200 else val
-                if 0 <= deg <= 135:
-                    score = 2 if any(k in z_type for k in ("pkg", "core", "cpu", "k10", "soc")) else 1
-                    candidates.append((score, deg))
-        except (OSError, PermissionError, ValueError):
-            pass
-    if candidates:
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        return candidates[0][1]
-
-    for path in Path("/sys/class/hwmon").glob("hwmon*/temp*_input"):
-        try:
-            raw = path.read_text().strip()
-            if raw.lstrip("-").isdigit():
-                val = int(raw)
-                deg = round(val / 1000) if abs(val) > 200 else val
-                if 0 <= deg <= 135:
-                    return deg
-        except (OSError, PermissionError, ValueError):
-            pass
+    for path in temperature_sensors():
+        degrees = _sysfs_degrees(path)
+        if degrees is not None:
+            return degrees
     return None
 
 
@@ -843,7 +928,10 @@ def busy_percent(before, after):
 
 
 def sample_processes():
-    """Return {pid: (name, cpu_jiffies, rss_pages)} for every readable process."""
+    """Return {pid: (name_bytes, cpu_jiffies, rss_pages)} for every readable process.
+
+    Names stay undecoded: only the few ranked by top_processes() are decoded.
+    """
     processes = {}
     try:
         entries = os.listdir("/proc")
@@ -854,11 +942,11 @@ def sample_processes():
             continue
         try:
             with open(f"/proc/{pid}/stat", "rb") as handle:
-                raw = handle.read().decode(errors="replace")
+                raw = handle.read()
         except OSError:
             continue
         # The command name may itself contain spaces and parentheses.
-        start, end = raw.find("("), raw.rfind(")")
+        start, end = raw.find(b"("), raw.rfind(b")")
         fields = raw[end + 2:].split() if 0 <= start < end else []
         if len(fields) < 22:
             continue
@@ -889,7 +977,7 @@ def top_processes(previous, current, total_jiffies, memory_total, page_size):
             continue
         ranked.append({
             "pid": pid,
-            "name": name[:64],
+            "name": name.decode(errors="replace")[:64],
             # Process counters are read a few ms after /proc/stat, so a fully busy
             # process can briefly measure above the whole machine.
             "cpu": min(100.0, round(100 * (jiffies - before[1]) / total_jiffies, 1)),
@@ -920,7 +1008,7 @@ def live_payload(previous, current):
     memory_total = mem.get("MemTotal", 0)
     memory_used = memory_total - mem.get("MemAvailable", 0) if memory_total else None
     swap_total = mem.get("SwapTotal", 0)
-    vram_used, vram_total = gpu_vram()
+    gpu_load, vram_used, vram_total = gpu_metrics()
 
     def rate(key, index):
         return max(0, round((current[key][index] - previous[key][index]) / elapsed)) if elapsed > 0 else 0
@@ -935,7 +1023,7 @@ def live_payload(previous, current):
         "memory_used": memory_used,
         "memory_total": memory_total or None,
         "swap": round(100 * (swap_total - mem.get("SwapFree", 0)) / swap_total) if swap_total else None,
-        "gpu": gpu_load(),
+        "gpu": gpu_load,
         "gpu_vram": round(100 * vram_used / vram_total) if vram_total else None,
         "temperature": system_temperature(),
         "net_rx": rate("net", 0),
@@ -978,19 +1066,28 @@ class LiveSampler:
             return self._payload
 
 
+@cache
+def os_name():
+    """Return /etc/os-release's PRETTY_NAME, falling back to the kernel platform string."""
+    for line in read("/etc/os-release").splitlines():
+        key, _, value = line.partition("=")
+        if key == "PRETTY_NAME" and value.strip('"'):
+            return value.strip('"')
+    return platform.platform()
+
+
 def stats():
     total_memory, memory_pct = memory()
     drives = storage_details()
     primary_drive = next((drive for drive in drives if drive["primary"]), drives[0] if drives else None)
     cpu_model, cores = cpu_details()
-    gpu_model, gpu_load = gpu_details()
-    vram_used, vram_total = gpu_vram()
+    gpu_model, gpu_load, vram_used, vram_total = gpu_details()
     vram_label = f"{vram_used / 1073741824:.1f} / {vram_total / 1073741824:.0f} GB" if vram_total else None
     vram_pct = round(100 * vram_used / vram_total) if vram_total else None
     net_rx, net_tx, disk_r, disk_w = io_rates()
     # A failing Docker collector must be visible, not read as zero containers.
     containers = []
-    docker_status = "absent" if not shutil.which("docker") else "ok"
+    docker_status = "ok" if docker_installed() else "absent"
     docker_error = None
     if docker_status != "absent":
         try:
@@ -998,18 +1095,13 @@ def stats():
         except RuntimeError as error:
             docker_status = "error"
             docker_error = str(error)
-    os_release = {}
-    for line in read("/etc/os-release").splitlines():
-        if "=" in line:
-            key, value = line.split("=", 1)
-            os_release[key] = value.strip('"')
     uptime_raw = read("/proc/uptime", "0").split()
     uptime = float(uptime_raw[0]) if uptime_raw else 0.0
     payload = {
         "online": True,
         "collectedAt": datetime.now(timezone.utc).isoformat(),
         "agent_hash": AGENT_HASH,
-        "os": os_release.get("PRETTY_NAME") or platform.platform(),
+        "os": os_name(),
         "uptime": uptime,
         "specs": {
             "cpu": cpu_model,
@@ -1089,6 +1181,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, fmt, *args):
+        if getattr(self, "path", "").startswith("/api/agent/live"):
+            return
         print(f"{self.address_string()} - {fmt % args}")
 
 

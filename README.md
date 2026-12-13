@@ -21,7 +21,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - Old readings stay on screen during an outage, labeled as outdated
 - A manual refresh button
 - A Python telemetry agent that uses only the standard library
-- A Node.js development server and a standalone Python production server
+- One standalone Python dashboard server for development and production
 - A configurable bind address, `MISSION_CONTROL_HOST`, for private network interfaces
 - Remote access through Tailscale IPs or MagicDNS
 
@@ -34,11 +34,11 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 ```text
 Browser
   └── Dashboard host (:8080 production or :5173 development)
-        ├── Main PC telemetry agent (:4242 or :4243)
+        ├── Main PC telemetry agent (:4242)
         ├── Home Server telemetry agent (:4242)
         └── Additional telemetry agents (:4242)
               ├── /proc and /sys hardware metrics
-              ├── Docker CLI
+              ├── Docker socket
               └── systemctl
 ```
 
@@ -50,6 +50,7 @@ Each monitored Linux machine runs `agent/telemetry_agent.py`. The dashboard host
 
 - Node.js 22.13 or newer. CI uses Node 22.
 - npm
+- Python 3.12 or newer, for the dashboard server
 
 ### Production dashboard host
 
@@ -65,7 +66,7 @@ Each monitored Linux machine runs `agent/telemetry_agent.py`. The dashboard host
 - Optional: `nvidia-smi` for NVIDIA GPU usage
 - Optional: `smartctl` from smartmontools for drive health
 
-The Node server can collect local telemetry on Windows through `systeminformation`. The Python agent and the systemd units are Linux only.
+The dashboard server runs anywhere Python does. The agent and the systemd units are Linux only.
 
 ## Development installation
 
@@ -77,13 +78,15 @@ cp devices.example.json devices.json
 npm run dev
 ```
 
-Open `http://localhost:5173`. Vite serves the frontend and proxies `/api` to the Node server on port 4242. The example `devices.json` uses synthetic demo data, so development contacts no agents and collects no host telemetry. To monitor real machines, set an endpoint to `local` or to an agent URL.
+Open `http://localhost:5173`. Vite serves the frontend and proxies `/api` to `deploy/dashboard_server.py` on port 8080. The example `devices.json` uses synthetic demo data, so development contacts no agents and collects no host telemetry. To monitor real machines, set an endpoint to an agent URL, or to `local` while the agent runs on the same machine.
 
 Build the frontend with:
 
 ```bash
 npm run build
 ```
+
+`npm start` builds the frontend and serves `dist/` from the Python server on port 8080, the same way the production service does.
 
 ## Tests and checks
 
@@ -92,7 +95,7 @@ None of these commands contact a real machine. Run `npm run check` to run everyt
 ```bash
 npm ci
 npm run check                  # Everything CI runs
-npm test                       # Python unittest + mocked Node helper tests
+npm test                       # Python unittest + frontend helper tests
 npm run lint                   # ESLint; warnings fail
 npm run typecheck              # TypeScript checks frontend JavaScript/JSX
 npm run build                  # Production Vite assets
@@ -100,13 +103,13 @@ python3 -W error -m unittest discover -s tests
 python3 -W error -m compileall -q agent deploy tests
 ```
 
-The Python tests block sockets, DNS lookups, port binding, and subprocesses, even when you run a single test module. Command, service, and network checks use mocks only. The suite starts no server and runs no Docker, SSH, or systemctl commands. The Node tests import helper modules with stub collectors. They never import `server.js` or start host monitoring.
+The Python tests block sockets, DNS lookups, port binding, and subprocesses, even when you run a single test module. Command, service, and network checks use mocks only. The suite starts no server and runs no Docker, SSH, or systemctl commands. The Node tests cover the frontend's pure helper modules and never make network requests.
 
 ## Refresh and status
 
 ### Server checks
 
-The Node API and the Python dashboard server both check devices in background workers that every browser client shares. Each device follows this schedule:
+The dashboard server checks devices in background workers that every browser client shares. Each device follows this schedule:
 
 | State | Meaning | Next check |
 | --- | --- | --- |
@@ -116,7 +119,7 @@ The Node API and the Python dashboard server both check devices in background wo
 
 While a device is failing, each check first calls its `/api/health` endpoint with a one-second timeout. A successful health check triggers a telemetry request right away, and fresh telemetry returns the device to UP. A device that answers health checks stays STALE and never becomes DOWN, however long its telemetry fails. STALE and DOWN cards keep the last good readings and label them as outdated. A device also shows STALE while its first check runs.
 
-Checks for one device never overlap. Each server runs at most eight checks at once, so a large installation can delay checks. Node's `local` and `demo` devices have no health endpoint, so the server retries their telemetry directly.
+Checks for one device never overlap. The server runs at most eight checks at once, so a large installation can delay checks.
 
 A reachable device shows DEGRADED instead of UP when a monitored service is inactive, a container is unhealthy or starting, a drive reports warning or failing, a mount crosses its disk pressure threshold, or a Btrfs mount reports non-zero device errors. A container without a healthcheck shows `NO CHECK` but does not degrade the device, and a Btrfs collector that cannot read its counters shows as unavailable rather than failing.
 
@@ -137,16 +140,16 @@ The browser polls `/api/devices`, which returns the server's latest snapshot wit
 
 The live view has its own endpoint and cache, separate from the 10-second snapshot. The agent serves fast-changing metrics at `/api/agent/live`, and the browser polls `/api/live` once a second while its tab is visible. Hidden tabs stop live polling and resume when shown again.
 
-- The live payload holds total and per-core CPU load, load average, memory and swap use, GPU load and VRAM, temperature, network and disk rates in bytes per second, and the eight processes that used the most CPU since the previous sample. Process CPU is a share of the whole machine, so one busy thread on a 20-thread CPU reads 5%. Node's `local` collector leaves the process list empty, because listing processes through `systeminformation` starts a command for every process on Linux. Run the Python agent to see processes.
+- The live payload holds total and per-core CPU load, load average, memory and swap use, GPU load and VRAM, temperature, network and disk rates in bytes per second, and the eight processes that used the most CPU since the previous sample. Process CPU is a share of the whole machine, so one busy thread on a 20-thread CPU reads 5%.
 - The agent caches a live round for 0.75 seconds and shares it across clients. Each round reads `/proc` and sysfs; on a desktop it takes about 10 ms. GPU load on NVIDIA still calls `nvidia-smi`.
-- The dashboard servers fetch live data only when a browser asks, starting at most one fetch per device every 0.5 seconds, with a 1.5-second timeout. A browser request never waits for an agent. It starts the fetches that are due and gets the latest readings, so one slow agent cannot hold back the others, and readings lag by up to one poll. A device that fails is skipped for 5 seconds and keeps its last reading for up to 5 seconds. If an agent answers 404 because it predates the live endpoint, the server retries it once a minute. Its card shows the 10-second snapshot as before.
+- The dashboard server fetches live data only when a browser asks, starting at most one fetch per device every 0.5 seconds, with a 1.5-second timeout. A browser request never waits for an agent. It starts the fetches that are due and gets the latest readings, so one slow agent cannot hold back the others, and readings lag by up to one poll. A device that fails is skipped for 5 seconds and keeps its last reading for up to 5 seconds. If an agent answers 404 because it predates the live endpoint, the server retries it once a minute. Its card shows the 10-second snapshot as before.
 - The browser keeps two minutes of history per device in memory. Reloading the page starts the graphs over. A reading the server repeats from its cache is drawn once, and a missed round or a hidden tab leaves a gap in the graph.
 
 ### Caching, limits, and timestamps
 
-The Python agent and Node's local collector cache each collection for 10 seconds and share it across requests. The agent caches a failed collection for 10 seconds too, so repeated requests don't re-run the collection on an unhealthy host. The servers time each check from when the previous one finished, which means a healthy device's next check arrives after the cache expires and gets fresh data.
+The agent caches each collection for 10 seconds and shares it across requests. The agent caches a failed collection for 10 seconds too, so repeated requests don't re-run the collection on an unhealthy host. The server times each check from when the previous one finished, which means a healthy device's next check arrives after the cache expires and gets fresh data.
 
-Telemetry requests from either server time out after 4 seconds. The Python server also limits responses to 1 MiB. Agent responses cannot override a device's configured identity, and API responses never include endpoints or credentials.
+Telemetry requests time out after 4 seconds, and the server limits responses to 1 MiB. Agent responses cannot override a device's configured identity, and API responses never include endpoints or credentials.
 
 Each device in the API response carries three timestamps:
 
@@ -172,7 +175,7 @@ Each device supports these fields:
 | `name` | Display name |
 | `label` | Small role label shown above the name |
 | `type` | Icon type: `pc`, `server`, or `laptop` |
-| `endpoint` | `demo` for synthetic Node data, `local` for host collection, or an HTTP(S) agent URL |
+| `endpoint` | An HTTP(S) agent URL, `local` for an agent on the dashboard host, or `demo` (or no endpoint) for synthetic data |
 | `accent` | Card color: `green`, `cyan`, or `amber` |
 
 Example remote endpoint:
@@ -188,11 +191,11 @@ Example remote endpoint:
 }
 ```
 
-The `.example` hostnames are reserved documentation names. Put real hostnames only in your ignored runtime configuration. The Python production server supports `local` and HTTP(S) endpoints. `demo` works only in the Node development server.
+The `.example` hostnames are reserved documentation names. Put real hostnames only in your ignored runtime configuration. `local` reads the agent at `127.0.0.1` on the port in `MISSION_CONTROL_PORT`, 4242 by default. A device with an empty, missing, or `demo` endpoint shows synthetic data marked Demo, which is how `devices.example.json` works without any agents.
 
 Each `id` must be unique, `id` and `name` must be nonempty strings, and a configuration can list at most 64 devices. The API returns an error for an invalid configuration instead of showing an empty dashboard.
 
-To load a different configuration file in Node, set `MISSION_CONTROL_DEVICES=/path/to/devices.json`.
+To load a different configuration file, set `MISSION_CONTROL_DEVICES=/path/to/devices.json`.
 
 ## Telemetry agent setup
 
@@ -246,11 +249,11 @@ systemctl --user enable --now mission-control-dashboard.service
 sudo loginctl enable-linger "$USER"
 ```
 
-The production dashboard listens on `0.0.0.0:8080`. Set `MISSION_CONTROL_DASHBOARD_PORT` to change the port. Set `MISSION_CONTROL_DASHBOARD_HOST` or `MISSION_CONTROL_HOST` to bind to one IP. Set `MISSION_CONTROL_DEVICES` to load a configuration from outside the application directory.
+The production dashboard listens on `0.0.0.0:8080`. Set `MISSION_CONTROL_DASHBOARD_PORT` to change the port. Set `MISSION_CONTROL_DASHBOARD_HOST` or `MISSION_CONTROL_HOST` to bind to one IP. Set `MISSION_CONTROL_DEVICES` to load a configuration from outside the application directory, and `MISSION_CONTROL_DIST` to serve a frontend build from another directory.
 
 ## Docker monitoring
 
-The agent runs `docker ps -a` as its service user. If that user can't reach the Docker socket, add it to the `docker` group:
+The agent queries the Docker Engine API directly over the local Unix socket (`/var/run/docker.sock`, or `DOCKER_HOST=unix://...` when set) as its service user. If that user can't reach the Docker socket, add it to the `docker` group:
 
 ```bash
 sudo usermod -aG docker "$USER"
@@ -357,8 +360,7 @@ Don't forward these ports on your router. Use Tailscale grants or ACLs to limit 
 
 - React 19
 - Vite 8
-- Express 5 and `systeminformation` for the Node development server and local telemetry
-- Python standard library for the production server and the Linux agent
+- Python standard library for the dashboard server and the Linux agent
 - Lucide React icons
 - systemd user services
 - Tailscale for private networking

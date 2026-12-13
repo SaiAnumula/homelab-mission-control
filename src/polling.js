@@ -18,6 +18,19 @@ export function driveUsageStatus(drive) {
   }
   return null
 }
+/** Whether a Btrfs mount reports device errors. */
+export function hasErrors(mount) {
+  return mount.status === 'errors' || Object.values(mount.errors ?? {}).some(value => value > 0)
+}
+/** The parts of a device that degrade it, mirroring the server's degraded rules. */
+export function deviceProblems(device) {
+  return {
+    drives: (device.drives ?? []).filter(item => ['warning', 'failing'].includes(item.health) || ['warning', 'critical'].includes(driveUsageStatus(item))),
+    btrfs: (device.btrfs ?? []).filter(hasErrors),
+    containers: (device.containers ?? []).filter(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)),
+    services: (device.services ?? []).filter(item => item.state !== 'active'),
+  }
+}
 export function deviceStatus(device, stale = false, now = Date.now()) {
   const checked = Date.parse(device.checkedAt)
   const collected = device.collectedAt ? Date.parse(device.collectedAt) : checked
@@ -25,7 +38,7 @@ export function deviceStatus(device, stale = false, now = Date.now()) {
   if (device.status === 'down') return 'down'
   if (!Number.isFinite(checked) || !Number.isFinite(collected) || now - Math.min(checked, collected) > FRESHNESS_MS) return 'stale'
   if (!device.online) return 'down'
-  if (device.status === 'degraded' || device.drives?.some(item => ['warning', 'failing'].includes(item.health) || ['warning', 'critical'].includes(driveUsageStatus(item))) || device.btrfs?.some(item => item.status === 'errors' || Object.values(item.errors ?? {}).some(value => value > 0)) || device.containers?.some(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)) || device.services?.some(item => item.state !== 'active')) return 'degraded'
+  if (device.status === 'degraded' || Object.values(deviceProblems(device)).some(items => items.length)) return 'degraded'
   return 'up'
 }
 export function validateTelemetry(data) {

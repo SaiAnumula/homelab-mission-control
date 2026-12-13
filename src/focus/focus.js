@@ -1,4 +1,4 @@
-import { driveUsageStatus } from '../polling.js'
+import { deviceProblems } from '../polling.js'
 
 export function selectedIndex(devices, hash) {
   if (!hash || !devices.length) return 0
@@ -26,17 +26,9 @@ export function sortProcesses(processes, column, ascending) {
   })
 }
 
-export function hasErrors(mount) {
-  return mount.status === 'errors' || Object.values(mount.errors ?? {}).some(value => value > 0)
-}
-
 export function alertCount(device, status) {
   if (status === 'up') return 0
   if (status !== 'degraded') return 1
-  const drives = (device.drives ?? []).filter(d => ['warning', 'failing'].includes(d.health)
-    || ['warning', 'critical'].includes(driveUsageStatus(d)))
-  const containers = (device.containers ?? []).filter(c => c.state !== 'running' || ['unhealthy', 'starting'].includes(c.health))
-  const services = (device.services ?? []).filter(s => s.state !== 'active')
-  return Math.max(1, drives.length + containers.length + services.length +
-    (device.btrfs ?? []).filter(hasErrors).length + Number(device.docker_status === 'error'))
+  const { drives, btrfs, containers, services } = deviceProblems(device)
+  return Math.max(1, drives.length + btrfs.length + containers.length + services.length + Number(device.docker_status === 'error'))
 }

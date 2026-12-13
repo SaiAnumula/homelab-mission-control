@@ -1,7 +1,6 @@
 import { memo } from 'react'
 import { Box, Cog, HardDrive, Layers } from 'lucide-react'
-import { driveUsageStatus } from '../polling.js'
-import { hasErrors } from './focus.js'
+import { driveUsageStatus, hasErrors } from '../polling.js'
 import { Meter, reading } from './metrics.jsx'
 
 function Drive({ drive }) {

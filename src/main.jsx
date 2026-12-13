@@ -10,6 +10,7 @@ import { createPoller, deviceStatus } from './polling.js'
 import { appendHistory, createLivePoller } from './live.js'
 import { STORAGE_KEY, applyTheme, describe, nextMode, readPreference, savePreference } from './theme.js'
 import { readLook, readView, saveLook, saveView } from './view.js'
+import { clock } from './device.js'
 
 // The two layouts reuse class names such as .core, .panel and .plot with different rules,
 // so only the active layout's stylesheet is in the document. chrome.css holds the shared
@@ -23,8 +24,6 @@ const looks = {
   terminal: { label: 'Terminal', Icon: Terminal, title: 'Colourful terminal style' },
   clean: { label: 'Clean', Icon: Minus, title: 'Plain neutral style' },
 }
-
-const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' })
 
 function getStorage() {
   try {
@@ -101,6 +100,7 @@ function App() {
   const [live, setLive] = useState(/** @type {Record<string, any>} */ ({}))
   const [history, setHistory] = useState(/** @type {Record<string, any>} */ ({}))
   useEffect(() => {
+    const visible = () => document.visibilityState === 'visible'
     const livePoller = createLivePoller({
       onData: ({ devices }) => {
         setLive(devices)
@@ -108,14 +108,8 @@ function App() {
       },
       // Without live data the cards fall back to the ten-second snapshot.
       onError: () => setLive({}),
-      visible: () => document.visibilityState === 'visible',
+      visible,
     })
-    livePoller.resume()
-    const onVisibility = () => { if (document.visibilityState === 'visible') livePoller.resume() }
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => { document.removeEventListener('visibilitychange', onVisibility); livePoller.stop() }
-  }, [])
-  useEffect(() => {
     const active = createPoller({
       onData: next => { setData(next); setError('') },
       onError: setError,
@@ -123,28 +117,26 @@ function App() {
       onSchedule: setPollDelay,
     })
     poller.current = active
+    livePoller.resume()
     active.refresh()
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        active.refresh()
-      }
+      if (!visible()) return
+      livePoller.resume()
+      active.refresh()
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
+      livePoller.stop()
       active.stop()
       poller.current = null
     }
   }, [])
   const [view, setView] = useState(() => readView(getStorage()))
-  const sheet = useRef(/** @type {HTMLStyleElement | null} */ (null))
   useLayoutEffect(() => {
-    const element = document.head.appendChild(document.createElement('style'))
-    sheet.current = element
-    return () => { element.remove(); sheet.current = null }
-  }, [])
-  useLayoutEffect(() => {
-    if (sheet.current) sheet.current.textContent = views[view].styles
+    const sheet = document.head.appendChild(document.createElement('style'))
+    sheet.textContent = views[view].styles
+    return () => sheet.remove()
   }, [view])
   const changeView = (/** @type {import('./view.js').ViewMode} */ next) => {
     saveView(getStorage(), next)

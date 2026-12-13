@@ -50,7 +50,7 @@ jobs:
         run: npm run lint
       - name: Typecheck frontend JavaScript and JSX
         run: npm run typecheck
-      - name: Test telemetry and polling using mocks
+      - name: Test frontend helpers
         run: npm run test:node
       - name: Build frontend
         run: npm run build

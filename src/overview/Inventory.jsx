@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { Box, ChevronDown, Cpu, Database, HardDrive, Settings2 } from 'lucide-react'
-import { driveUsageStatus } from '../polling.js'
+import { deviceProblems, driveUsageStatus } from '../polling.js'
 
 function Panel({ Icon, title, summary, alert = false, children }) {
   return <details className="panel">
@@ -61,10 +61,11 @@ function DeviceInventory({ device }) {
   const containers = device.containers ?? []
   const services = device.services ?? []
   const disk = device.usage?.disk ?? drives.find(drive => drive.primary)?.usage
-  const pressure = drives.some(drive => ['critical', 'warning'].includes(driveUsageStatus(drive)) || ['warning', 'failing'].includes(drive.health))
+  const problems = deviceProblems(device)
+  const pressure = problems.drives.length > 0
   const dockerError = device.docker_status === 'error'
   const running = containers.filter(item => item.state === 'running').length
-  const problems = containers.filter(item => ['unhealthy', 'starting'].includes(item.health)).length
+  const healthAlerts = containers.filter(item => ['unhealthy', 'starting'].includes(item.health)).length
   const active = services.filter(item => item.state === 'active').length
   return <div className="inventory">
     <Panel Icon={Cpu} title="Hardware" summary={specs.cpu || 'Unavailable'}>
@@ -83,8 +84,8 @@ function DeviceInventory({ device }) {
     </Panel>
     <Btrfs mounts={device.btrfs ?? []}/>
     {(containers.length > 0 || dockerError) && <Panel Icon={Box} title="Containers"
-      alert={dockerError || running !== containers.length || problems > 0}
-      summary={dockerError ? 'Docker check failed' : problems ? `${problems} health ${problems === 1 ? 'alert' : 'alerts'}` : `${running}/${containers.length} running`}>
+      alert={dockerError || problems.containers.length > 0}
+      summary={dockerError ? 'Docker check failed' : healthAlerts ? `${healthAlerts} health ${healthAlerts === 1 ? 'alert' : 'alerts'}` : `${running}/${containers.length} running`}>
       {dockerError && <div className="failing">{device.error || 'Docker status check failed'}</div>}
       {containers.map(item => {
         const health = item.state === 'running' ? item.health : 'stopped'
@@ -95,7 +96,7 @@ function DeviceInventory({ device }) {
         </div>
       })}
     </Panel>}
-    {services.length > 0 && <Panel Icon={Settings2} title="Services" alert={active !== services.length} summary={`${active}/${services.length} active`}>
+    {services.length > 0 && <Panel Icon={Settings2} title="Services" alert={problems.services.length > 0} summary={`${active}/${services.length} active`}>
       {services.map(item => <div className="state" key={item.id || item.name}>
         <strong>{item.name}</strong><span className={item.state === 'active' ? 'healthy' : 'failing'}>{item.state.toUpperCase()}</span>
         <span>{item.detail}</span>
