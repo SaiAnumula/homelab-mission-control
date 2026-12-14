@@ -1,6 +1,8 @@
 from tests import safety  # noqa: F401; deny live I/O in targeted test runs
 
+import contextlib
 import http.client
+import io
 import json
 import os
 import subprocess
@@ -801,6 +803,33 @@ class DockerCollectorStatusTests(unittest.TestCase):
         telemetry_agent.docker_containers()
         response = self.connection.getresponse.return_value
         response.read.assert_called_once_with(telemetry_agent.DOCKER_MAX_RESPONSE_BYTES)
+
+
+class IntervalResolutionTests(unittest.TestCase):
+    def resolve(self, raw):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            value = telemetry_agent.resolve_interval_seconds("MISSION_CONTROL_TEST_INTERVAL", raw, 600.0, 60.0)
+        return value, stderr.getvalue()
+
+    def test_valid_values_are_used_without_a_warning(self):
+        for raw, expected in (("60", 60.0), ("900", 900.0), (" 120.5 ", 120.5), (300, 300.0)):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.resolve(raw), (expected, ""))
+
+    def test_unset_or_blank_uses_the_default_silently(self):
+        for raw in (None, "", "   "):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.resolve(raw), (600.0, ""))
+
+    def test_unusable_values_fall_back_with_one_warning(self):
+        for raw in ("10m", "abc", "nan", "inf", "-inf", "0", "-5", "-0.0", "59.9"):
+            with self.subTest(raw=raw):
+                value, warning = self.resolve(raw)
+                self.assertEqual(value, 600.0)
+                self.assertEqual(warning.count("\n"), 1)
+                self.assertIn("MISSION_CONTROL_TEST_INTERVAL", warning)
+                self.assertIn(repr(raw), warning)
 
 
 class AgentHandlerRoutingTests(unittest.TestCase):

@@ -12,6 +12,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -22,8 +23,31 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 MAX_HEALTH_WORKERS = 8
+
+
+def resolve_interval_seconds(name, raw, default, minimum):
+    """Parse an interval override in seconds, warning and using the default if it is unusable.
+
+    A bad value must not raise: this runs at import, and a crash there makes the
+    service manager restart the agent in a loop.
+    """
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        val = None
+    if val is None or not math.isfinite(val) or val < minimum:
+        print(f"{name}={raw!r} is not a number of at least {minimum:g} seconds; using {default:g}",
+              file=sys.stderr, flush=True)
+        return default
+    return val
+
+
 # SMART health changes slowly, and probing it every round keeps disks from sleeping.
-SMART_INTERVAL_SECONDS = float(os.environ.get("MISSION_CONTROL_SMART_INTERVAL", "600"))
+SMART_INTERVAL_SECONDS = resolve_interval_seconds(
+    "MISSION_CONTROL_SMART_INTERVAL", os.environ.get("MISSION_CONTROL_SMART_INTERVAL"), 600.0, 60.0,
+)
 SMART_STANDBY_EXIT = 3  # smartctl exit status for a drive it skipped because it was asleep
 # Disks and partitions rarely change, so lsblk's device tree is reused between rounds.
 LSBLK_INTERVAL_SECONDS = 120
@@ -57,7 +81,10 @@ _PREV_IO_SAMPLE = None  # (timestamp, rx_bytes, tx_bytes, read_bytes, write_byte
 _PREV_CPU_SAMPLE = None  # (timestamp, total_jiffies, idle_jiffies)
 _HEALTH_CACHE = {}  # device path -> (checked_at, status)
 _LSBLK_CACHE = None  # (checked_at, lsblk block devices)
-BTRFS_JOURNAL_INTERVAL_SECONDS = float(os.environ.get("MISSION_CONTROL_BTRFS_JOURNAL_INTERVAL", "60"))
+# Collection rounds are at least 10 s apart, so a shorter journal interval changes nothing.
+BTRFS_JOURNAL_INTERVAL_SECONDS = resolve_interval_seconds(
+    "MISSION_CONTROL_BTRFS_JOURNAL_INTERVAL", os.environ.get("MISSION_CONTROL_BTRFS_JOURNAL_INTERVAL"), 60.0, 10.0,
+)
 _BTRFS_STATE_LOCK = threading.Lock()
 _BTRFS_STATE = None  # mount -> {"errors": {...}, "last_error_at": str | None}
 _BTRFS_JOURNAL_CACHE = None  # (checked_at_monotonic, iso_timestamp_or_none)
