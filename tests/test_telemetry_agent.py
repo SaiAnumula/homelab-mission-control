@@ -500,7 +500,7 @@ class BtrfsDeviceStatsTests(unittest.TestCase):
             "/dev/sdb1 /mnt/my\\040pool btrfs rw 0 0\n"
             "/dev/sda2 / ext4 rw 0 0\n"
         )
-        self.assertEqual(telemetry_agent.btrfs_mounts(), ["/", "/mnt/my pool"])
+        self.assertEqual(telemetry_agent.btrfs_mounts(), [("/", "/dev/nvme0n1p2"), ("/mnt/my pool", "/dev/sdb1")])
 
     @patch.object(telemetry_agent, "read", return_value="")
     def test_host_without_btrfs_reports_none(self, _read):
@@ -571,29 +571,129 @@ class BtrfsDeviceStatsTests(unittest.TestCase):
         base = {"write_io_errs": 0, "read_io_errs": 0, "flush_io_errs": 0,
                 "corruption_errs": 5, "generation_errs": 0}
         # First observation of pre-existing errors does not fabricate a timestamp.
-        self.assertIsNone(telemetry_agent._track_btrfs_error_time("/", base, 5, now_iso="2026-12-07T05:00:00+00:00"))
+        self.assertIsNone(telemetry_agent._track_btrfs_error_time("/", "/dev/sdz1", base, 5, now_iso="2026-12-07T05:00:00+00:00"))
         # Climbing counter records the detection timestamp and persists it.
         climbed = {**base, "corruption_errs": 6}
         self.assertEqual(
-            telemetry_agent._track_btrfs_error_time("/", climbed, 6, now_iso="2026-12-07T05:10:00+00:00"),
+            telemetry_agent._track_btrfs_error_time("/", "/dev/sdz1", climbed, 6, now_iso="2026-12-07T05:10:00+00:00"),
             "2026-12-07T05:10:00+00:00",
         )
         # Reloading from disk preserves the recorded timestamp while counters stay steady.
         telemetry_agent._BTRFS_STATE = None
         self.assertEqual(
-            telemetry_agent._track_btrfs_error_time("/", climbed, 6, now_iso="2026-12-07T05:20:00+00:00"),
+            telemetry_agent._track_btrfs_error_time("/", "/dev/sdz1", climbed, 6, now_iso="2026-12-07T05:20:00+00:00"),
             "2026-12-07T05:10:00+00:00",
         )
         # Resetting counters to zero clears last_error_at.
         clean = {**base, "corruption_errs": 0}
-        self.assertIsNone(telemetry_agent._track_btrfs_error_time("/", clean, 0, now_iso="2026-12-07T05:30:00+00:00"))
+        self.assertIsNone(telemetry_agent._track_btrfs_error_time("/", "/dev/sdz1", clean, 0, now_iso="2026-12-07T05:30:00+00:00"))
+
+
+def journal_line(message, realtime_us):
+    return json.dumps({"MESSAGE": message, "__REALTIME_TIMESTAMP": str(realtime_us)})
+
+
+class BtrfsJournalAttributionTests(unittest.TestCase):
+    T1, T1_ISO = 1765000000000000, "2025-12-06T05:46:40+00:00"
+    T2, T2_ISO = 1765000060000000, "2025-12-06T05:47:40+00:00"
+    T3 = 1765000120000000
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old_state_file = os.environ.get("MISSION_CONTROL_BTRFS_STATE_FILE")
+        os.environ["MISSION_CONTROL_BTRFS_STATE_FILE"] = str(Path(self._tmp.name) / "btrfs-state.json")
+        telemetry_agent._BTRFS_STATE = None
+        telemetry_agent._BTRFS_JOURNAL_CACHE = None
+
+    def tearDown(self):
+        if self._old_state_file is None:
+            os.environ.pop("MISSION_CONTROL_BTRFS_STATE_FILE", None)
+        else:
+            os.environ["MISSION_CONTROL_BTRFS_STATE_FILE"] = self._old_state_file
+        telemetry_agent._BTRFS_STATE = None
+        telemetry_agent._BTRFS_JOURNAL_CACHE = None
+        self._tmp.cleanup()
+
+    def test_errors_are_attributed_to_the_device_the_kernel_names(self):
+        stdout = "\n".join([
+            journal_line("BTRFS warning (device sdz1): csum failed root 5 ino 257 off 0 csum 0x1 expected csum 0x2 mirror 1", self.T1),
+            journal_line("BTRFS error (device sdy1 state EA): parent transid verify failed on 30408704 wanted 9 found 7", self.T2),
+            journal_line("BTRFS: device fsid 0f0e devid 1 transid 9 /dev/sdx1 scanned by mount (812)", self.T3),
+        ])
+        self.assertEqual(telemetry_agent.parse_btrfs_journal(stdout), {"sdz1": self.T1_ISO, "sdy1": self.T2_ISO})
+
+    def test_older_kernel_and_transaction_abort_formats_are_attributed(self):
+        stdout = "\n".join([
+            journal_line("BTRFS error (device sdz1: state EA): bdev /dev/sdz1 errs: wr 0, rd 0, flush 0, corrupt 6, gen 0", self.T1),
+            journal_line("BTRFS: error (device sdy1 state A) in __btrfs_free_extent:3072: errno=-5 IO failure", self.T2),
+        ])
+        self.assertEqual(telemetry_agent.parse_btrfs_journal(stdout), {"sdz1": self.T1_ISO, "sdy1": self.T2_ISO})
+
+    def test_mount_time_counter_summary_is_not_an_error(self):
+        summary = "bdev /dev/sdz1 errs: wr 0, rd 0, flush 0, corrupt 5, gen 0"
+        stdout = "\n".join([
+            journal_line(f"BTRFS error (device sdz1): {summary}", self.T1),
+            journal_line(f"BTRFS info (device sdz1): {summary}", self.T2),
+            journal_line(f"BTRFS info (device sdy1): {summary}", self.T3),
+        ])
+        self.assertEqual(telemetry_agent.parse_btrfs_journal(stdout), {"sdz1": self.T1_ISO})
+
+    def test_unusable_journal_entries_are_skipped(self):
+        stdout = "\n".join([
+            "not json",
+            "[]",
+            json.dumps({"MESSAGE": [66, 84, 82, 70, 83], "__REALTIME_TIMESTAMP": str(self.T2)}),
+            json.dumps({"MESSAGE": "BTRFS error (device sdz1): bdev /dev/sdz1 errs: wr 1, rd 0, flush 0, corrupt 0, gen 0"}),
+            journal_line("BTRFS error (device sdz1): csum failed", self.T1),
+        ])
+        self.assertEqual(telemetry_agent.parse_btrfs_journal(stdout), {"sdz1": self.T1_ISO})
 
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/journalctl")
     @patch.object(telemetry_agent.subprocess, "run")
-    def test_last_error_at_reads_journalctl_timestamp(self, run, _which):
-        run.return_value = Completed('{"__REALTIME_TIMESTAMP": "1765000000000000"}\n', 0)
-        ts = telemetry_agent._btrfs_last_journal_error_at()
-        self.assertEqual(ts, "2025-12-06T05:46:40+00:00")
+    def test_journal_is_read_once_per_interval_for_every_device(self, run, _which):
+        run.return_value = Completed(journal_line("BTRFS error (device sdz1): csum failed", self.T1), 0)
+
+        self.assertEqual(telemetry_agent._btrfs_last_journal_error_at("/dev/sdz1"), self.T1_ISO)
+        self.assertIsNone(telemetry_agent._btrfs_last_journal_error_at("/dev/sdy1"))
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 2)
+
+    @patch.object(telemetry_agent.os.path, "realpath", return_value="/dev/dm-0")
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/journalctl")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_mapper_alias_resolves_to_the_kernel_device_name(self, run, _which, realpath):
+        run.return_value = Completed(journal_line("BTRFS error (device dm-0): csum failed", self.T1), 0)
+
+        self.assertEqual(telemetry_agent._btrfs_last_journal_error_at("/dev/mapper/pool"), self.T1_ISO)
+        realpath.assert_called_once_with("/dev/mapper/pool")
+
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/journalctl")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_failed_journal_read_reports_no_time(self, run, _which):
+        failures = (Completed("", 1), subprocess.TimeoutExpired(["journalctl"], 2), OSError("no journal"))
+        run.side_effect = failures
+        for failure in failures:
+            with self.subTest(failure=type(failure).__name__):
+                telemetry_agent._BTRFS_JOURNAL_CACHE = None
+                self.assertIsNone(telemetry_agent._btrfs_last_journal_error_at("/dev/sdz1"))
+        self.assertEqual(run.call_count, 3)
+
+    @patch.object(telemetry_agent.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}")
+    @patch.object(telemetry_agent, "read", return_value=(
+        "/dev/sdz1 /mnt/pool btrfs rw 0 0\n/dev/sdy1 /mnt/backup btrfs rw 0 0\n"))
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_one_filesystems_error_does_not_stamp_another(self, run, _read, _which):
+        journal = journal_line("BTRFS error (device sdz1): csum failed", self.T1)
+
+        def fake_run(argv, **_kwargs):
+            if argv[0].endswith("journalctl"):
+                return Completed(journal, 0)
+            return Completed(f"[{'/dev/sdz1' if argv[-1] == '/mnt/pool' else '/dev/sdy1'}].corruption_errs  3\n", 0)
+
+        run.side_effect = fake_run
+        results = {item["mount"]: item["last_error_at"] for item in telemetry_agent.btrfs_device_stats()}
+
+        self.assertEqual(results, {"/mnt/backup": None, "/mnt/pool": self.T1_ISO})
 
 
 class ProcParsingTests(unittest.TestCase):

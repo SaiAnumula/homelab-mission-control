@@ -87,7 +87,7 @@ BTRFS_JOURNAL_INTERVAL_SECONDS = resolve_interval_seconds(
 )
 _BTRFS_STATE_LOCK = threading.Lock()
 _BTRFS_STATE = None  # mount -> {"errors": {...}, "last_error_at": str | None}
-_BTRFS_JOURNAL_CACHE = None  # (checked_at_monotonic, iso_timestamp_or_none)
+_BTRFS_JOURNAL_CACHE = None  # (checked_at_monotonic, {kernel_device_name: iso_timestamp})
 
 
 def code_hash():
@@ -607,6 +607,11 @@ def docker_containers():
 
 BTRFS_ERROR_KEYS = ("corruption_errs", "read_io_errs", "write_io_errs", "flush_io_errs", "generation_errs")
 BTRFS_JOURNAL_PATTERN = r"btrfs.*(csum|corrupt|i/o error|read error|write error|flush error|generation|dev.*err)"
+BTRFS_JOURNAL_LIMIT = 1000
+# "BTRFS error (device sda1): ...", "(device sda1: state EA)" before 6.3,
+# "(device sda1 state EA)" after, and "BTRFS: error (device sda1 state A) in func:..."
+# from the transaction-abort path.
+BTRFS_KERNEL_MESSAGE = re.compile(r"BTRFS:? (\w+) \(device ([^\s:)]+)[^)]*\)(?:: | in )(.*)", re.DOTALL)
 
 
 def _btrfs_state_path():
@@ -643,36 +648,63 @@ def _save_btrfs_state(state):
         pass
 
 
-def _btrfs_last_journal_error_at():
-    """Return the ISO-8601 UTC timestamp of the newest Btrfs error in journalctl, or None."""
+def parse_btrfs_journal(stdout):
+    """Map kernel device names to the newest Btrfs error time in ``journalctl -o json`` output."""
+    newest = {}
+    for line in stdout.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        message = entry.get("MESSAGE")
+        raw_us = str(entry.get("__REALTIME_TIMESTAMP", ""))
+        match = BTRFS_KERNEL_MESSAGE.match(message) if isinstance(message, str) else None
+        if not match or not raw_us.isdigit():
+            continue
+        level, device, text = match.groups()
+        # Every mount repeats the lifetime counters at info level; the same line
+        # at error level is printed when a counter actually climbs.
+        if level == "info" and text.startswith("bdev ") and " errs: " in text:
+            continue
+        newest[device] = max(newest.get(device, 0), int(raw_us))
+    return {
+        device: datetime.fromtimestamp(raw_us / 1_000_000, tz=timezone.utc).isoformat()
+        for device, raw_us in newest.items()
+    }
+
+
+def _btrfs_journal_errors():
+    """Return the newest kernel-logged Btrfs error time per device, rechecked once per interval."""
     global _BTRFS_JOURNAL_CACHE
     now = time.monotonic()
     if _BTRFS_JOURNAL_CACHE is not None and now - _BTRFS_JOURNAL_CACHE[0] < BTRFS_JOURNAL_INTERVAL_SECONDS:
         return _BTRFS_JOURNAL_CACHE[1]
     binary = shutil.which("journalctl")
-    timestamp = None
+    errors = {}
     if binary:
         try:
             result = subprocess.run(
                 [
                     binary, "-k", "--no-pager", "--case-sensitive=false",
-                    "-g", BTRFS_JOURNAL_PATTERN, "-n", "1", "--output=json",
+                    "-g", BTRFS_JOURNAL_PATTERN, "-n", str(BTRFS_JOURNAL_LIMIT),
+                    "--output=json", "--output-fields=MESSAGE",
                 ],
                 capture_output=True, text=True, timeout=2,
             )
             if result.returncode == 0:
-                lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-                if lines:
-                    entry = json.loads(lines[-1])
-                    raw_us = entry.get("__REALTIME_TIMESTAMP") if isinstance(entry, dict) else None
-                    if raw_us is not None and str(raw_us).isdigit():
-                        timestamp = datetime.fromtimestamp(
-                            int(raw_us) / 1_000_000, tz=timezone.utc,
-                        ).isoformat()
-        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError, OverflowError):
-            timestamp = None
-    _BTRFS_JOURNAL_CACHE = (now, timestamp)
-    return timestamp
+                errors = parse_btrfs_journal(result.stdout)
+        except (OSError, subprocess.TimeoutExpired, ValueError, OverflowError):
+            errors = {}
+    _BTRFS_JOURNAL_CACHE = (now, errors)
+    return errors
+
+
+def _btrfs_last_journal_error_at(device):
+    """Return the ISO-8601 UTC time of the newest Btrfs error the kernel logged for ``device``, or None."""
+    # The kernel names the block device ("dm-0"), not the /dev/mapper alias /proc/mounts shows.
+    return _btrfs_journal_errors().get(os.path.basename(os.path.realpath(device)))
 
 
 def _iso_to_epoch(value):
@@ -684,7 +716,7 @@ def _iso_to_epoch(value):
         return None
 
 
-def _track_btrfs_error_time(mount, errors, total, now_iso=None):
+def _track_btrfs_error_time(mount, device, errors, total, now_iso=None):
     """Track when a Btrfs mount's error counters last climbed or logged an error."""
     with _BTRFS_STATE_LOCK:
         state = _load_btrfs_state()
@@ -705,7 +737,7 @@ def _track_btrfs_error_time(mount, errors, total, now_iso=None):
         ):
             last_error_at = now_iso or datetime.now(timezone.utc).isoformat()
 
-        journal_ts = _btrfs_last_journal_error_at()
+        journal_ts = _btrfs_last_journal_error_at(device)
         journal_epoch = _iso_to_epoch(journal_ts)
         last_epoch = _iso_to_epoch(last_error_at)
         if journal_epoch is not None and (last_epoch is None or journal_epoch > last_epoch):
@@ -724,7 +756,7 @@ def _unescape_mount(path):
 
 
 def btrfs_mounts():
-    """Return one mount point per Btrfs device, root filesystem first.
+    """Return one ``(mount point, device)`` pair per Btrfs device, root filesystem first.
 
     Subvolume mounts of one device report identical device stats, so only the
     first mount point of each device is kept and probed.
@@ -734,7 +766,10 @@ def btrfs_mounts():
         parts = line.split()
         if len(parts) >= 3 and parts[2] == "btrfs" and parts[0] not in mounts:
             mounts[parts[0]] = _unescape_mount(parts[1])
-    return sorted(mounts.values(), key=lambda mount: (mount != "/", mount))
+    return sorted(
+        ((mount, device) for device, mount in mounts.items()),
+        key=lambda pair: (pair[0] != "/", pair[0]),
+    )
 
 
 def parse_btrfs_device_stats(stdout):
@@ -785,11 +820,11 @@ def btrfs_device_stats():
             return None
 
     with ThreadPoolExecutor(max_workers=min(len(mounts), MAX_HEALTH_WORKERS)) as pool:
-        probes = list(pool.map(probe, mounts))
+        probes = list(pool.map(probe, (mount for mount, _device in mounts)))
     results = []
-    for mount, errors in zip(mounts, probes):
+    for (mount, device), errors in zip(mounts, probes):
         total = None if errors is None else sum(errors.values())
-        last_error_at = _track_btrfs_error_time(mount, errors, total)
+        last_error_at = _track_btrfs_error_time(mount, device, errors, total)
         results.append({
             "mount": mount,
             "status": "unavailable" if total is None else ("errors" if total else "ok"),
