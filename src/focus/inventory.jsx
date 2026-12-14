@@ -1,10 +1,10 @@
 import { memo } from 'react'
 import { Box, Cog, HardDrive, Layers } from 'lucide-react'
-import { driveUsageStatus, hasErrors } from '../polling.js'
+import { hasErrors } from '../polling.js'
 import { Meter, reading } from './metrics.jsx'
 
 function Drive({ drive }) {
-  const pressure = driveUsageStatus(drive)
+  const pressure = drive.usage_status
   const warning = pressure === 'warning' || pressure === 'critical'
   const health = ['healthy', 'warning', 'failing'].includes(drive.health) ? drive.health : 'N/A'
   return <div className="drive row">

@@ -172,10 +172,22 @@ class TelemetryValidationTests(unittest.TestCase):
         for drive, expected in (({"usage_status": "critical", "usage": 40}, "critical"),
                                 ({"usage_status": "warning"}, "warning"),
                                 ({"usage": 90}, "critical"), ({"usage": 80}, "warning"),
-                                ({"usage": 76}, None), ({"usage": None}, None),
+                                ({"usage": 76}, "ok"), ({"usage": None}, None),
                                 ({}, None), ({"usage": True}, None)):
             with self.subTest(drive=drive):
                 self.assertEqual(dashboard.drive_usage_status(drive), expected)
+
+    def test_server_fills_usage_status_from_its_own_thresholds(self):
+        # An older agent sends only usage; the browser must see the server's class per drive.
+        payload = {"online": True, "drives": [{"name": "sda", "usage": 72}, {"name": "sdb", "usage": 60},
+                                              {"name": "sdc", "usage": None}, {"name": "sdd", "usage_status": "bogus", "usage": 90},
+                                              {"name": "sde", "usage_status": "ok", "usage": 95}]}
+        with patch.object(dashboard, "DISK_WARNING_PCT", 70.0), patch.object(dashboard, "DISK_CRITICAL_PCT", 85.0):
+            result = self.fetch(payload)
+        self.assertEqual(result["status"], "degraded")
+        self.assertEqual([drive["usage_status"] for drive in result["drives"]],
+                         ["warning", "ok", None, "critical", "ok"])
+        self.assertNotIn("usage_status", payload["drives"][0])
 
     def test_json_response_has_error_status_and_no_store(self):
         handler = object.__new__(dashboard.Handler)

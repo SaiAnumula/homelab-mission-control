@@ -1,23 +1,5 @@
 // Allows for one missed 10s collection plus browser and server poll offsets.
 const FRESHNESS_MS = 35000
-// Disk pressure ceilings mirror the agent and server policy (playbook: 80/90).
-export const DISK_WARNING_PCT = 80
-export const DISK_CRITICAL_PCT = 90
-/**
- * A drive's disk pressure class: 'ok', 'warning' or 'critical'. Agents send it as
- * usage_status against their own ceilings; older agents without an explicit usage_status still get the same semantics
- * derived from their rounded usage percent (80% warning, 90% critical), and
- * below 80% or unknown usage is null.
- */
-export function driveUsageStatus(drive) {
-  if (['ok', 'warning', 'critical'].includes(drive?.usage_status)) return drive.usage_status
-  const usage = drive?.usage
-  if (Number.isFinite(usage)) {
-    if (usage >= DISK_CRITICAL_PCT) return 'critical'
-    if (usage >= DISK_WARNING_PCT) return 'warning'
-  }
-  return null
-}
 /** Whether a Btrfs mount reports device errors. */
 export function hasErrors(mount) {
   return mount.status === 'errors' || Object.values(mount.errors ?? {}).some(value => value > 0)
@@ -25,7 +7,7 @@ export function hasErrors(mount) {
 /** The parts of a device that degrade it, mirroring the server's degraded rules. */
 export function deviceProblems(device) {
   return {
-    drives: (device.drives ?? []).filter(item => ['warning', 'failing'].includes(item.health) || ['warning', 'critical'].includes(driveUsageStatus(item))),
+    drives: (device.drives ?? []).filter(item => ['warning', 'failing'].includes(item.health) || ['warning', 'critical'].includes(item.usage_status)),
     btrfs: (device.btrfs ?? []).filter(hasErrors),
     containers: (device.containers ?? []).filter(item => item.state !== 'running' || ['unhealthy', 'starting'].includes(item.health)),
     services: (device.services ?? []).filter(item => item.state !== 'active'),

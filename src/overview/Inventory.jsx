@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { Box, ChevronDown, Cpu, Database, HardDrive, Settings2 } from 'lucide-react'
-import { deviceProblems, driveUsageStatus } from '../polling.js'
+import { deviceProblems } from '../polling.js'
 
 function Panel({ Icon, title, summary, alert = false, children }) {
   return <details className="panel">
@@ -13,7 +13,7 @@ function Panel({ Icon, title, summary, alert = false, children }) {
 }
 
 function Drive({ drive }) {
-  const pressure = driveUsageStatus(drive)
+  const pressure = drive.usage_status
   const warning = pressure === 'critical' || pressure === 'warning'
   const health = ['healthy', 'warning', 'failing'].includes(drive.health) ? drive.health.toUpperCase() : 'N/A'
   return <div className="drive">

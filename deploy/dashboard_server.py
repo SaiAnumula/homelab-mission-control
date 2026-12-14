@@ -186,7 +186,8 @@ def drive_usage_status(drive):
     """Return a drive's disk pressure class, deriving it for older agents.
 
     Newer agents send an explicit ``usage_status``; agents that only report
-    the rounded ``usage`` percent still get the same threshold semantics.
+    the rounded ``usage`` percent get the same classes from the server's
+    thresholds. Unknown usage stays ``None``, as in the agent.
     """
     status = drive.get("usage_status")
     if status in ("ok", "warning", "critical"):
@@ -197,6 +198,7 @@ def drive_usage_status(drive):
             return "critical"
         if usage >= DISK_WARNING_PCT:
             return "warning"
+        return "ok"
     return None
 
 
@@ -347,6 +349,10 @@ def demo_live(device, now=time.time):
 
 
 def device_result(device, stats):
+    # The browser reads usage_status as-is, so every drive leaves with a canonical class.
+    if "drives" in stats:
+        stats = {**stats, "drives": [{**drive, "usage_status": drive_usage_status(drive)}
+                                     for drive in stats["drives"]]}
     return {**public_device(device), **stats, "status": telemetry_status(stats),
             "checkedAt": datetime.now(timezone.utc).isoformat()}
 
