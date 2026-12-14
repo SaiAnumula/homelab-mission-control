@@ -20,6 +20,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - UP, DOWN, DEGRADED, and STALE status per device, with last-checked times
 - Old readings stay on screen during an outage, labeled as outdated
 - A manual refresh button
+- Overview and Focus layouts, terminal and clean styles, and auto, light or dark themes, chosen from a settings popup
 - A Python telemetry agent that uses only the standard library
 - One standalone Python dashboard server for development and production
 - A configurable bind address, `MISSION_CONTROL_HOST`, for private network interfaces
@@ -27,7 +28,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 
 ## Screenshots
 
-![Mission Control dashboard showing three monitored systems, live CPU graphs, per-core load, top processes, and a collapsed drives and containers section](docs/mission-control-dashboard.png)
+![Mission Control dashboard with sample data: three hosts with live CPU graphs, per-core load, top processes, and collapsed hardware, drive and container sections](docs/mission-control-dashboard.png)
 
 ## Architecture
 
@@ -43,6 +44,14 @@ Browser
 ```
 
 Each monitored Linux machine runs `agent/telemetry_agent.py`. The dashboard host reads a private device list, polls `/api/agent/stats` on each endpoint in the background, and serves the combined result to the React frontend. Keep agent endpoints reachable only from a trusted LAN, VPN, or tailnet.
+
+## Design notes
+
+- The browser talks only to the dashboard server, which polls the agents. API responses never include agent endpoints or credentials.
+- The server treats agent output as untrusted. It caps responses at 1 MiB, marks a device DOWN when its payload has malformed fields, and doesn't let an agent override a device's configured identity.
+- Status separates failure modes. STALE means telemetry is failing, DOWN means health checks have failed for 10 seconds, and DEGRADED means the host answers but a service, container, drive or mount needs attention.
+- Each device has at most one check in flight, and the server runs at most eight at once. A failing device drops to one check every 15 seconds after the first 10 seconds.
+- The test suite runs offline. Python tests block sockets, DNS, port binding and subprocesses, so `npm run check` never contacts a real host.
 
 ## Requirements
 
