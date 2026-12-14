@@ -27,7 +27,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 
 ## Screenshots
 
-![Mission Control dashboard showing three monitored systems, resource meters, Docker containers, and a systemd game service](docs/mission-control-dashboard.png)
+![Mission Control dashboard showing three monitored systems, live CPU graphs, per-core load, top processes, and a collapsed drives and containers section](docs/mission-control-dashboard.png)
 
 ## Architecture
 
@@ -149,7 +149,7 @@ The live view has its own endpoint and cache, separate from the 10-second snapsh
 
 The agent caches each collection for 10 seconds and shares it across requests. The agent caches a failed collection for 10 seconds too, so repeated requests don't re-run the collection on an unhealthy host. The server times each check from when the previous one finished, which means a healthy device's next check arrives after the cache expires and gets fresh data.
 
-Telemetry requests time out after 4 seconds, and the server limits responses to 1 MiB. Agent responses cannot override a device's configured identity, and API responses never include endpoints or credentials.
+Telemetry requests time out after 4 seconds. After a timeout the server retries once with a 3-second timeout, so a device gets up to 7 seconds before it counts as failed. The server also limits responses to 1 MiB. Agent responses cannot override a device's configured identity, and API responses never include endpoints or credentials.
 
 Each device in the API response carries three timestamps:
 
@@ -295,6 +295,8 @@ The agent runs at most eight SMART probes at once, each with a 4-second timeout.
 Every mounted drive is also checked against disk pressure thresholds: 80% used is a warning and 90% is critical, marking the device DEGRADED and coloring the drive's usage in the card. The ceilings match the remediation playbook, not the cosmetic bar colors. To change them, set `MISSION_CONTROL_DISK_WARNING_PCT` and `MISSION_CONTROL_DISK_CRITICAL_PCT` in the agent unit. Older agents that only report a usage number get the same evaluation from the server, so mixed versions behave identically.
 
 On Btrfs hosts with the `btrfs` binary installed, the agent also reads `btrfs device stats` for each mounted filesystem once per collection. The probe needs no root and runs with a 3-second timeout; SMART reports a dying disk, while these counters report a filesystem whose errors are climbing on a healthy one. Non-zero counters mark the device DEGRADED and render a BTRFS section with the per-counter breakdown. A missing binary, an unreadable mount, or a host without Btrfs shows nothing or an explicit unavailable, never a clean zero the agent did not read.
+
+The agent also scans the kernel journal (`journalctl -k`) for Btrfs error messages, at most once every 60 seconds. To change that interval, set `MISSION_CONTROL_BTRFS_JOURNAL_INTERVAL` in the agent unit, in seconds. The agent keeps Btrfs state between runs in `~/.cache/mission-control/btrfs-state.json`, or under `$XDG_CACHE_HOME/mission-control/` when that is set. To store it elsewhere, set `MISSION_CONTROL_BTRFS_STATE_FILE` to a file path. If the file can't be read or written, the agent carries on without it.
 
 Install smartmontools with the host's package manager:
 
