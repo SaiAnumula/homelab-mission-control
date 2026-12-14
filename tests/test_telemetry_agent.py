@@ -206,6 +206,42 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(drives[0]["usage_status"], "critical")
 
 
+class DiskUsageReservedBlocksTests(unittest.TestCase):
+    def setUp(self):
+        telemetry_agent._HEALTH_CACHE = {}
+        telemetry_agent._LSBLK_CACHE = None
+
+    @patch.object(telemetry_agent, "drive_health", return_value="healthy")
+    @patch.object(telemetry_agent.shutil, "disk_usage")
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_usage_matches_df_when_root_blocks_are_reserved(self, run, _which, usage, _health):
+        run.return_value = Completed(json.dumps({"blockdevices": [
+            {"name": "/dev/sda", "type": "disk", "size": 100_000_000_000, "mountpoints": ["/"]},
+        ]}), 0)
+        # 5 GB of the 100 GB total is reserved for root: neither used nor free.
+        for used, free, expected_usage, expected_status in (
+            (76_000_000_000, 19_000_000_000, 80, "warning"),
+            (85_500_000_000, 9_500_000_000, 90, "critical"),
+            (95_000_000_000, 0, 100, "critical"),
+            (50_000_000_001, 49_999_999_999, 51, "ok"),
+            (79_200_000_000, 20_800_000_000, 80, "warning"),
+            (0, 0, 0, "ok"),
+        ):
+            with self.subTest(used=used, free=free):
+                usage.return_value = Usage(100_000_000_000, used, free)
+                drive = telemetry_agent.storage_details()[0]
+                self.assertEqual((drive["usage"], drive["usage_status"]), (expected_usage, expected_status))
+
+    @patch.object(telemetry_agent.shutil, "which", return_value=None)
+    @patch.object(telemetry_agent.shutil, "disk_usage")
+    def test_lsblk_fallback_uses_the_same_calculation(self, usage, _which):
+        for totals, expected in ((Usage(100, 95, 0), 100), (Usage(100, 76, 19), 80), (Usage(0, 0, 0), 0)):
+            with self.subTest(totals=totals):
+                usage.return_value = totals
+                self.assertEqual(telemetry_agent.storage_details()[0]["usage"], expected)
+
+
 class DriveHealthTests(unittest.TestCase):
     """drive_health stays conservative: it never maps a transport failure
     onto a pass/fail status; real failures surface as errors the concurrent

@@ -417,6 +417,17 @@ def disk_usage_status(usage):
     return "ok"
 
 
+def disk_usage_percent(totals):
+    """Return the used percentage of a ``shutil.disk_usage`` result, as ``df`` reports it.
+
+    Blocks reserved for root (about 5% on ext4) count in ``total`` but are
+    neither ``used`` nor ``free``; leaving them out of the denominator makes a
+    full disk read 100% instead of about 95%.
+    """
+    capacity = totals.used + totals.free
+    return math.ceil(100 * totals.used / capacity) if capacity else 0
+
+
 PRESSURE_RANK = {None: -1, "ok": 0, "warning": 1, "critical": 2}
 
 
@@ -453,7 +464,7 @@ def storage_details():
     """Return physical disks, with the root filesystem's disk listed first."""
     if not shutil.which("lsblk"):
         disk = shutil.disk_usage("/")
-        usage = round(100 * disk.used / disk.total)
+        usage = disk_usage_percent(disk)
         return [{
             "name": "Root filesystem", "device": "/", "model": "",
             "capacity": decimal_capacity(disk.total), "size_bytes": disk.total,
@@ -486,7 +497,7 @@ def storage_details():
                 totals = shutil.disk_usage(mount)
             except OSError:
                 continue
-            usage = round(100 * totals.used / totals.total) if totals.total else 0
+            usage = disk_usage_percent(totals)
             measured.append((mount, totals.used, usage, disk_usage_status(usage)))
         # Small fixed-size boot partitions sit near full by design; skip them
         # unless they are all the disk has.
