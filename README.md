@@ -134,7 +134,7 @@ The browser polls `/api/devices`, which returns the server's latest snapshot wit
 - Switching back to the tab refreshes right away. Hidden tabs keep polling, subject to the browser's timer throttling.
 - A failed request leaves the previous snapshot on screen with STALE labels.
 - The browser also marks a device STALE when its readings are more than 35 seconds old.
-- The footer shows the current poll interval and the time of the latest snapshot.
+- The header shows the time of the latest snapshot next to the node count. The poll interval sits at the right end of the TELEMETRY divider.
 
 ### Live view
 

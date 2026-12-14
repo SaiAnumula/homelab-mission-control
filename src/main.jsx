@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity, Database, LayoutGrid, Minus, Monitor, Moon, PanelTop, RefreshCw, ShieldCheck, Sun, Terminal } from 'lucide-react'
+import { Activity, LayoutGrid, Minus, Monitor, Moon, PanelTop, RefreshCw, Settings, Sun, Terminal } from 'lucide-react'
 import './chrome.css'
 import overviewStyles from './overview/styles.css?inline'
 import focusStyles from './focus/styles.css?inline'
@@ -8,13 +8,12 @@ import { OverviewView } from './overview/OverviewView.jsx'
 import { FocusView } from './focus/FocusView.jsx'
 import { createPoller, deviceStatus } from './polling.js'
 import { appendHistory, createLivePoller } from './live.js'
-import { STORAGE_KEY, applyTheme, describe, nextMode, readPreference, savePreference } from './theme.js'
+import { STORAGE_KEY, applyTheme, readPreference, savePreference } from './theme.js'
 import { readLook, readView, saveLook, saveView } from './view.js'
-import { clock } from './device.js'
 
 // The two layouts reuse class names such as .core, .panel and .plot with different rules,
 // so only the active layout's stylesheet is in the document. chrome.css holds the shared
-// palette and the header and footer, under mc- class names that neither layout uses.
+// palette and the header, under mc- class names that neither layout uses.
 const views = {
   overview: { label: 'Overview', Icon: LayoutGrid, title: 'All hosts side by side', View: OverviewView, styles: overviewStyles },
   focus: { label: 'Focus', Icon: PanelTop, title: 'One host in detail', View: FocusView, styles: focusStyles },
@@ -24,6 +23,14 @@ const looks = {
   terminal: { label: 'Terminal', Icon: Terminal, title: 'Colourful terminal style' },
   clean: { label: 'Clean', Icon: Minus, title: 'Plain neutral style' },
 }
+
+const themes = {
+  auto: { label: 'Auto', Icon: Monitor, title: 'Follow the system theme' },
+  light: { label: 'Light', Icon: Sun, title: 'Always light' },
+  dark: { label: 'Dark', Icon: Moon, title: 'Always dark' },
+}
+
+const updateClock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
 
 function getStorage() {
   try {
@@ -36,7 +43,7 @@ function getStorage() {
 /**
  * Hook for managing theme state.
  *
- * @returns {[import('./theme.js').ThemeMode, () => void]}
+ * @returns {[import('./theme.js').ThemeMode, (next: import('./theme.js').ThemeMode) => void]}
  */
 function useTheme() {
   const [mode, setMode] = useState(() => readPreference(getStorage()))
@@ -53,27 +60,47 @@ function useTheme() {
     return () => globalThis.removeEventListener('storage', onStorage)
   }, [])
 
-  const cycle = () => {
-    const next = nextMode(mode)
+  const choose = (/** @type {import('./theme.js').ThemeMode} */ next) => {
     savePreference(getStorage(), next)
     setMode(next)
   }
 
-  return [mode, cycle]
+  return [mode, choose]
 }
 
-function ThemeToggle({ mode, onCycle }) {
-  const Icon = mode === 'light' ? Sun : mode === 'dark' ? Moon : Monitor
-  const label = describe(mode)
-  return <button
-    type="button"
-    className="mc-button mc-theme"
-    onClick={onCycle}
-    aria-label={label}
-    title={label}
-  >
-    <Icon size={18} />
-  </button>
+/** @param {{ children: import('react').ReactNode }} props */
+function SettingsMenu({ children }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef(/** @type {HTMLDivElement | null} */ (null))
+  const button = useRef(/** @type {HTMLButtonElement | null} */ (null))
+  useEffect(() => {
+    if (!open) return
+    const onPointer = (/** @type {PointerEvent} */ event) => {
+      if (!root.current?.contains(/** @type {Node} */ (event.target))) setOpen(false)
+    }
+    const onKey = (/** @type {KeyboardEvent} */ event) => {
+      if (event.key !== 'Escape') return
+      setOpen(false)
+      button.current?.focus()
+    }
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  // Closing on focus-out keeps keyboard users from leaving the popup open behind them.
+  const onBlur = (/** @type {import('react').FocusEvent} */ event) => {
+    if (open && event.relatedTarget instanceof globalThis.Node && !root.current?.contains(event.relatedTarget)) setOpen(false)
+  }
+  return <div className="mc-settings" ref={root} onBlur={onBlur}>
+    <button ref={button} type="button" className="mc-button" onClick={() => setOpen(value => !value)}
+      aria-expanded={open} aria-controls={open ? 'mc-settings-panel' : undefined} aria-label="Settings" title="Settings">
+      <Settings size={14}/>
+    </button>
+    {open && <div id="mc-settings-panel" className="mc-panel">{children}</div>}
+  </div>
 }
 
 /**
@@ -91,7 +118,7 @@ function Toggle({ label, options, value, onChange }) {
 }
 
 function App() {
-  const [themeMode, cycleTheme] = useTheme()
+  const [themeMode, chooseTheme] = useTheme()
   const [data, setData] = useState(/** @type {{ devices: Array<{id: string, online: boolean, checkedAt?: string}>, updatedAt?: string }} */ ({ devices: [] }))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -167,25 +194,30 @@ function App() {
       </div>
       <div className="mc-right">
         {view === 'focus' && count > 1 && <span className="mc-hint">HOST <kbd>←</kbd><kbd>→</kbd></span>}
-        <Toggle label="Layout" options={views} value={view} onChange={changeView} />
-        <Toggle label="Style" options={looks} value={look} onChange={changeLook} />
         <div className={`mc-summary${count && online === count && !stale ? '' : ' mc-warn'}`}>
-          <span><i/> {summary}</span><b>{online}<small> / {count} NODES</small></b>
+          <span><i/> {summary}</span>
+          <b>{online}<small> / {count} NODES · {Number.isFinite(updated)
+            ? <time dateTime={new Date(updated).toISOString()} title="Last update">{updateClock.format(updated)}</time>
+            : 'WAITING'}</small></b>
         </div>
-        <button type="button" className="mc-button" onClick={() => poller.current?.refresh()} disabled={loading}
-          aria-label="Refresh telemetry" title="Refresh telemetry" aria-busy={loading}>
-          <RefreshCw size={18} className={loading ? 'mc-spin' : ''}/>
-        </button>
+        <div className="mc-actions">
+          <button type="button" className="mc-button" onClick={() => poller.current?.refresh()} disabled={loading}
+            aria-label="Refresh telemetry" title="Refresh telemetry" aria-busy={loading}>
+            <RefreshCw size={14} className={loading ? 'mc-spin' : ''}/>
+          </button>
+          <SettingsMenu>
+            <div className="mc-panel-row"><span aria-hidden="true">LAYOUT</span><Toggle label="Layout" options={views} value={view} onChange={changeView} /></div>
+            <div className="mc-panel-row"><span aria-hidden="true">STYLE</span><Toggle label="Style" options={looks} value={look} onChange={changeLook} /></div>
+            <div className="mc-panel-row"><span aria-hidden="true">THEME</span><Toggle label="Theme" options={themes} value={themeMode} onChange={chooseTheme} /></div>
+          </SettingsMenu>
+        </div>
       </div>
     </header>
-    <div className="mc-rule"><span>{stale ? 'STALE TELEMETRY' : 'TELEMETRY'}</span><i/></div>
+    <div className="mc-rule">
+      <span>{stale ? 'STALE TELEMETRY' : 'TELEMETRY'}</span><i/>
+      <span>{recovery && 'RECOVERY · '}{pollDelay / 1000}S{Object.values(live).some(Boolean) && ' · LIVE 1S'}</span>
+    </div>
     <View data={data} loading={loading} error={error} live={live} history={history} />
-    <footer className="mc-footer">
-      <span><ShieldCheck size={14}/> SECURE LOCAL TELEMETRY</span>
-      <span>{recovery ? 'RECOVERY VIEW' : 'SNAPSHOT'} · {pollDelay / 1000}S{Object.values(live).some(Boolean) && ' · LIVE 1S'}</span>
-      <span><Database size={14}/> {Number.isFinite(updated) ? clock.format(updated) : 'WAITING'}</span>
-    </footer>
-    <ThemeToggle mode={themeMode} onCycle={cycleTheme} />
   </main>
 }
 

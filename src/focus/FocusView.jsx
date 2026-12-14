@@ -41,7 +41,7 @@ function Fleet({ hosts, index }) {
     const handleKey = event => {
       const target = event.target
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-          (target instanceof globalThis.HTMLElement && (target.isContentEditable || target.closest('input, textarea, select')))) return
+          (target instanceof globalThis.HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, .mc-panel')))) return
       const next = count > 1 ? hostShortcut(event.key, index, count) : null
       if (next == null || next === index) return
       event.preventDefault()
