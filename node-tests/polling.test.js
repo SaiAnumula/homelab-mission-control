@@ -47,6 +47,8 @@ test('status distinguishes down, degraded, stale and fresh up', () => {
   assert.equal(deviceStatus({ ...fixture, collectedAt: new Date(1).toISOString() }, false, 100001), 'stale')
   assert.equal(deviceStatus({ ...fixture, drives: [{ health: 'warning' }] }, false, 100001), 'degraded')
   assert.equal(deviceStatus({ ...fixture, status: 'degraded' }, false, 100001), 'degraded')
+  assert.equal(deviceStatus({ ...fixture, online: false, status: 'offline' }, false, 100001), 'offline')
+  assert.equal(deviceStatus({ ...fixture, online: false, status: 'offline' }, true, 100001), 'stale')
 })
 
 test('the server-assigned disk pressure class degrades the card', () => {
@@ -104,6 +106,13 @@ test('new problems poll fast, then fall back to the normal interval', async () =
   devices = data.devices; await h.poll(40000)
   devices = [{ ...data.devices[0], status: 'stale', online: false }]; await h.poll(50000)
   assert.deepEqual(h.delays, [1000, 1000, 10000, 10000, 10000, 10000, 1000])
+  h.poller.stop()
+})
+
+test('an expected offline device never polls fast', async () => {
+  const h = clockedHarness(() => ({ ok: true, json: async () => ({ devices: [{ ...data.devices[0], status: 'offline', online: false }] }) }))
+  await h.poll(0)
+  assert.deepEqual(h.delays, [10000])
   h.poller.stop()
 })
 

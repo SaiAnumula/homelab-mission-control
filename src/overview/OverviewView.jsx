@@ -11,8 +11,8 @@ function Timestamp({ iso }) {
 
 function DeviceCard({ device, status, live, history }) {
   const Icon = icons[device.type] || Server
-  const outdated = status === 'stale' || status === 'down'
-  const fresh = status === 'down' ? null : live
+  const outdated = ['stale', 'down', 'offline'].includes(status)
+  const fresh = status === 'down' || status === 'offline' ? null : live
   const notice = deviceNotice(device, status, 'Waiting for telemetry')
   return <article className="device-card" data-accent={device.accent} aria-label={device.name}>
     <div className="card-head">
@@ -29,7 +29,7 @@ function DeviceCard({ device, status, live, history }) {
       <span className={`status ${status}`} aria-label={`Status: ${status}`}><i/>{status.toUpperCase()}</span>
     </div>
     {notice &&
-      <div className="notice"><CircleAlert size={15}/><div>
+      <div className={`notice${status === 'offline' ? ' offline' : ''}`}><CircleAlert size={15}/><div>
         {notice}
         {outdated && <div>Values may be outdated.{device.lastGoodAt && <> Last telemetry <Timestamp iso={device.lastGoodAt}/></>}</div>}
       </div></div>}

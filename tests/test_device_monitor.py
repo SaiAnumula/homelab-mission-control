@@ -50,6 +50,19 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(self.snapshot()["error"], dashboard.AGENT_AUTH_ERROR)
         self.health.assert_called_once()
 
+    def test_failing_device_reports_offline_only_inside_its_offline_hours(self):
+        device, real = {**DEVICE, "offlineHours": "23:00-09:00"}, dashboard.datetime
+        def status_at(hour):
+            with patch.object(dashboard, "datetime", Mock(now=lambda tz=None: real(2026, 12, 15, hour, tzinfo=tz))):
+                return self.snapshot([device])["status"]
+        self.check(0)
+        self.assertEqual(status_at(3), "up")
+        self.fetch.return_value = dashboard.failed_device(DEVICE, "unreachable")
+        self.check(10)
+        self.assertEqual((status_at(3), status_at(12)), ("offline", "stale"))
+        self.check(25)
+        self.assertEqual((status_at(3), status_at(12)), ("offline", "down"))
+
     def test_initial_check_is_background_and_shared_by_clients(self):
         self.assertEqual(self.snapshot()["status"], "stale")
         self.fetch.assert_not_called()

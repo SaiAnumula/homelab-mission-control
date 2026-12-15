@@ -51,6 +51,8 @@ tbody tr:hover { background: var(--inset) }
 .up { --state: var(--green) }
 .stale, .degraded { --state: var(--gold) }
 .down { --state: var(--red) }
+.offline { --state: var(--muted) }
+.notice.offline { color: var(--muted) }
 .warn, .warning, .starting { --tone: var(--gold); color: var(--gold) }
 .danger, .failing, .critical, .unhealthy { --tone: var(--red); color: var(--red) }
 .healthy { color: var(--green) }

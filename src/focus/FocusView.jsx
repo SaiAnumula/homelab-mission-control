@@ -11,7 +11,7 @@ const checkedTime = date => Number.isFinite(Date.parse(date)) ? clock.format(new
 
 function hostData(device, stale, sample, series) {
   const status = deviceStatus(device, stale)
-  const outdated = status === 'down' || status === 'stale'
+  const outdated = ['stale', 'down', 'offline'].includes(status)
   const live = outdated ? null : sample
   const usage = { ...device.usage }
   if (live) {
@@ -104,7 +104,7 @@ function Host({ host, index }) {
         <span>Last checked {checkedTime(device.checkedAt)}</span>
       </div>
     </div>
-    {notice && <div className="notice warn" role="status">
+    {notice && <div className={`notice ${status === 'offline' ? 'offline' : 'warn'}`} role="status">
       {notice}.
       {outdated && ' Readings may be outdated.'}
       {outdated && Number.isFinite(Date.parse(device.lastGoodAt ?? '')) && ` Last telemetry ${new Date(device.lastGoodAt).toLocaleString()}`}

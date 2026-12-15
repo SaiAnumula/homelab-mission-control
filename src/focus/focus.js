@@ -27,7 +27,7 @@ export function sortProcesses(processes, column, ascending) {
 }
 
 export function alertCount(device, status) {
-  if (status === 'up') return 0
+  if (status === 'up' || status === 'offline') return 0
   if (status !== 'degraded') return 1
   const { drives, btrfs, containers, services } = deviceProblems(device)
   return Math.max(1, drives.length + btrfs.length + containers.length + services.length + Number(device.docker_status === 'error'))

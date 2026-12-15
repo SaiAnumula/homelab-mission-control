@@ -182,10 +182,11 @@ function App() {
   const statuses = data.devices.map(device => deviceStatus(device, stale))
   const count = statuses.length
   const online = statuses.filter(status => status === 'up').length
+  const healthy = statuses.filter(status => status === 'up' || status === 'offline').length
   const recovery = stale || statuses.some(status => status === 'stale' || status === 'down')
   const updated = Date.parse(data.updatedAt ?? '')
   const summary = stale ? 'TELEMETRY STALE' : loading && !count ? 'CONNECTING' : !count ? 'NO NODES'
-    : online === count ? 'NETWORK UP' : 'NETWORK DEGRADED'
+    : healthy === count ? 'NETWORK UP' : 'NETWORK DEGRADED'
   return <main className="mc-main">
     <header className="mc-header">
       <div className="mc-brand">
@@ -194,7 +195,7 @@ function App() {
       </div>
       <div className="mc-right">
         {view === 'focus' && count > 1 && <span className="mc-hint">HOST <kbd>←</kbd><kbd>→</kbd></span>}
-        <div className={`mc-summary${count && online === count && !stale ? '' : ' mc-warn'}`}>
+        <div className={`mc-summary${count && healthy === count && !stale ? '' : ' mc-warn'}`}>
           <span><i/> {summary}</span>
           <b>{online}<small> / {count} NODES · {Number.isFinite(updated)
             ? <time dateTime={new Date(updated).toISOString()} title="Last update">{updateClock.format(updated)}</time>

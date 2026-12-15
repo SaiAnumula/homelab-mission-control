@@ -41,6 +41,7 @@ strong { color: var(--text); font-size: 12px; font-weight: 500; }
 .up, .healthy { color: var(--green); }
 .stale, .degraded, .warn, .warning, .starting { color: var(--amber); }
 .danger, .critical, .failing, .down, .stopped, .unhealthy { color: var(--red); }
+.status.offline, .notice.offline { color: var(--muted); }
 
 .card-head, .name, .system, .system span, .status, .section-title,
 .section-title strong, .capacity, .io, .io strong, .checked,

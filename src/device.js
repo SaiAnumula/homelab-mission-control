@@ -22,6 +22,6 @@ export const showLabel = device => Boolean(device.label) && !(device.demo && dev
  * @param {string} waiting message for a host that is stale without an error
  */
 export function deviceNotice(device, status, waiting) {
-  if (status !== 'stale' && status !== 'down' && !(device.error && device.docker_status !== 'error')) return null
+  if (!['stale', 'down', 'offline'].includes(status) && !(device.error && device.docker_status !== 'error')) return null
   return device.error || (status === 'down' ? 'Host unreachable' : waiting)
 }
