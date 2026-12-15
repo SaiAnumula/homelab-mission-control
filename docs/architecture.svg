@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 330" width="1000" height="330" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12">
+  <title>Mission Control data flow</title>
+  <style>
+    .box { fill: #ffffff; stroke: #cfd4dc; }
+    .server { stroke: #2563eb; }
+    .rule { stroke: #e3e6eb; }
+    .strong { fill: #111827; font-weight: 600; font-size: 13px; }
+    .text { fill: #4b5563; }
+    @media (prefers-color-scheme: dark) {
+      .box { fill: #16181d; stroke: #383d47; }
+      .server { stroke: #7aa7f5; }
+      .rule { stroke: #2a2e36; }
+      .strong { fill: #e5e7eb; }
+      .text { fill: #9ca3af; }
+    }
+    .note { fill: #768390; font-size: 11px; }
+    .heading { fill: #768390; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; }
+    .flow { stroke: #768390; fill: none; marker-end: url(#head); }
+  </style>
+  <defs>
+    <marker id="head" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0 L8 4 L0 8 Z" fill="#768390"/>
+    </marker>
+  </defs>
+
+  <text class="heading" x="16" y="40">MONITORED HOSTS</text>
+  <text class="heading" x="380" y="40">DASHBOARD HOST</text>
+  <text class="heading" x="760" y="80">CLIENT</text>
+
+  <g>
+    <rect class="box" x="16.5" y="56.5" width="200" height="64" rx="5"/>
+    <text class="strong" x="30" y="82">desktop.example</text>
+    <text class="text" x="202" y="82" text-anchor="end">:4242</text>
+    <text class="text" x="30" y="102">telemetry_agent.py</text>
+
+    <rect class="box" x="16.5" y="136.5" width="200" height="64" rx="5"/>
+    <text class="strong" x="30" y="162">server.example</text>
+    <text class="text" x="202" y="162" text-anchor="end">:4242</text>
+    <text class="text" x="30" y="182">telemetry_agent.py</text>
+
+    <rect class="box" x="16.5" y="216.5" width="200" height="64" rx="5"/>
+    <text class="strong" x="30" y="242">nas.example</text>
+    <text class="text" x="202" y="242" text-anchor="end">:4242</text>
+    <text class="text" x="30" y="262">telemetry_agent.py</text>
+
+    <text class="note" x="16" y="302">Each agent reads /proc, /sys, the Docker</text>
+    <text class="note" x="16" y="317">socket and systemctl.</text>
+  </g>
+
+  <path class="flow" d="M217 88.5 H379"/>
+  <path class="flow" d="M217 168.5 H379"/>
+  <path class="flow" d="M217 248.5 H379"/>
+  <text class="note" x="298" y="118" text-anchor="middle">/api/agent/stats</text>
+  <text class="note" x="298" y="133" text-anchor="middle">/api/agent/live</text>
+  <text class="note" x="298" y="148" text-anchor="middle">/api/health</text>
+  <text class="note" x="298" y="203" text-anchor="middle">Bearer token on stats</text>
+  <text class="note" x="298" y="218" text-anchor="middle">and live, when set</text>
+
+  <g>
+    <rect class="box server" x="380.5" y="56.5" width="280" height="224" rx="5"/>
+    <text class="strong" x="394" y="82">dashboard_server.py</text>
+    <text class="text" x="646" y="82" text-anchor="end">:8080</text>
+    <path class="rule" d="M381 96.5 H660 M381 142.5 H660 M381 188.5 H660 M381 234.5 H660"/>
+    <text class="strong" x="394" y="115">Host check</text>
+    <text class="text" x="394" y="133">403 unless Host is private or allowed</text>
+    <text class="strong" x="394" y="161">Device monitor</text>
+    <text class="text" x="394" y="179">Polls each agent every 10 s</text>
+    <text class="strong" x="394" y="207">Live monitor</text>
+    <text class="text" x="394" y="225">Fetches live readings on request</text>
+    <text class="strong" x="394" y="253">devices.json</text>
+    <text class="text" x="394" y="271">Private device list, reread every 30 s</text>
+  </g>
+
+  <path class="flow" d="M661 165.5 H759"/>
+  <path class="flow" d="M661 211.5 H759"/>
+  <text class="note" x="710" y="158" text-anchor="middle">/api/devices</text>
+  <text class="note" x="710" y="204" text-anchor="middle">/api/live</text>
+
+  <g>
+    <rect class="box" x="760.5" y="96.5" width="224" height="138" rx="5"/>
+    <text class="strong" x="774" y="124">Browser</text>
+    <text class="text" x="970" y="124" text-anchor="end">React app</text>
+    <path class="rule" d="M761 142.5 H984 M761 188.5 H984"/>
+    <text class="strong" x="774" y="161">Device status</text>
+    <text class="text" x="774" y="179">Every 10 s, 1 s on new problems</text>
+    <text class="strong" x="774" y="207">Live metrics</text>
+    <text class="text" x="774" y="225">Every 1 s while visible</text>
+  </g>
+</svg>
