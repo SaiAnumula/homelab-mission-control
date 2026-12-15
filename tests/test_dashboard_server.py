@@ -88,6 +88,29 @@ class FetchDeviceEndpointTests(unittest.TestCase):
         self.assertTrue(result["error"])
         self.assertEqual(result["usage"], {})
 
+    def test_agent_token_is_sent_on_data_requests_only(self):
+        device = {"id": "node", "endpoint": "http://node.example"}
+        for token, expected in (("", None), ("fixture-token", "Bearer fixture-token")):
+            with self.subTest(token=token), patch.object(dashboard_server, "AGENT_TOKEN", token), \
+                    patch.object(dashboard_server, "open_endpoint", side_effect=OSError) as request:
+                dashboard_server.fetch_device(device)
+                with self.assertRaises(OSError):
+                    dashboard_server.fetch_live(device)
+                dashboard_server.check_health(device)
+                stats, live, health = (call.args[0] for call in request.call_args_list)
+            self.assertEqual([stats.get_header("Authorization"), live.get_header("Authorization")], [expected] * 2)
+            self.assertEqual(health, "http://node.example/api/health")
+
+    def test_rejected_token_is_a_clear_error(self):
+        device = {"id": "node", "name": "Node", "endpoint": "http://node.example"}
+        error = HTTPError("http://node.example/api/agent/stats", 401, "Unauthorized", None, None)
+        self.addCleanup(error.close)
+        with patch.object(dashboard_server, "AGENT_TOKEN", "fixture-token"), \
+                patch.object(dashboard_server, "open_endpoint", side_effect=error):
+            result = dashboard_server.fetch_device(device)
+        self.assertEqual(result["error"], dashboard_server.AGENT_AUTH_ERROR)
+        self.assertNotIn("fixture-token", str(result))
+
 
 class DashboardHandlerRoutingTests(unittest.TestCase):
     def test_load_devices_handles_missing_file_safely(self):

@@ -42,6 +42,14 @@ class MonitorTests(unittest.TestCase):
         self.monitor.run_due()
         self.pool.finish()
 
+    def test_rejected_token_stays_the_reported_error_while_health_answers(self):
+        self.fetch.return_value = dashboard.failed_device(DEVICE, dashboard.AGENT_AUTH_ERROR)
+        self.health.return_value = True
+        for at in (0, 1):
+            self.check(at)
+            self.assertEqual(self.snapshot()["error"], dashboard.AGENT_AUTH_ERROR)
+        self.health.assert_called_once()
+
     def test_initial_check_is_background_and_shared_by_clients(self):
         self.assertEqual(self.snapshot()["status"], "stale")
         self.fetch.assert_not_called()

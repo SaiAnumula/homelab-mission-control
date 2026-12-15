@@ -3,6 +3,7 @@
 
 import errno
 import hashlib
+import hmac
 import http.client
 import json
 import math
@@ -23,6 +24,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 MAX_HEALTH_WORKERS = 8
+AGENT_TOKEN = os.environ.get("MISSION_CONTROL_AGENT_TOKEN", "").strip()
 
 
 def resolve_interval_seconds(name, raw, default, minimum):
@@ -1233,6 +1235,13 @@ STATS_CACHE = StatsCache()
 LIVE_SAMPLER = LiveSampler()
 
 
+def authorized(header):
+    if not AGENT_TOKEN:
+        return True
+    # Compared as bytes: compare_digest rejects non-ASCII str, and header values are client-chosen.
+    return hmac.compare_digest((header or "").encode(), f"Bearer {AGENT_TOKEN}".encode())
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path.rstrip("/") or "/"
@@ -1244,9 +1253,15 @@ class Handler(BaseHTTPRequestHandler):
         if path not in routes:
             self.send_error(404)
             return
-        payload, status = routes[path]()
+        # Health stays open: it reveals nothing and lets the dashboard tell a reachable agent from a dead one.
+        if path == "/api/health" or authorized(self.headers.get("Authorization")):
+            payload, status = routes[path]()
+        else:
+            payload, status = {"online": False, "error": "Unauthorized"}, 401
         body = json.dumps(payload).encode()
         self.send_response(status)
+        if status == 401:
+            self.send_header("WWW-Authenticate", "Bearer")
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
