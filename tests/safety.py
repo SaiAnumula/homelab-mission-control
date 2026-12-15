@@ -1,3 +1,4 @@
+import os
 import socket
 import subprocess
 import unittest
@@ -19,3 +20,5 @@ _guards = [
 ]
 for _guard in _guards:
     _guard.start()
+# The agent and dashboard read their token at import; a host's own token must not change test results.
+os.environ.pop("MISSION_CONTROL_AGENT_TOKEN", None)
