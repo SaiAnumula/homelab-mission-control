@@ -8,7 +8,9 @@ import math
 import os
 import random
 import re
+import signal
 import socket
+import sys
 import threading
 import time
 import urllib.error
@@ -23,6 +25,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
 DEVICES = Path(os.environ.get("MISSION_CONTROL_DEVICES", ROOT / "devices.json"))
 DIST = Path(os.environ.get("MISSION_CONTROL_DIST", ROOT / "dist"))
+UPTIME_HISTORY = DEVICES.with_name("uptime-history.json")
 MAX_FETCH_WORKERS = 8
 AGENT_TOKEN = os.environ.get("MISSION_CONTROL_AGENT_TOKEN", "").strip()
 AGENT_AUTH_ERROR = "Agent rejected the request; check MISSION_CONTROL_AGENT_TOKEN"
@@ -61,6 +64,7 @@ SLOW_RETRY_SECONDS = 15
 DOWN_AFTER_SECONDS = 10
 # Picks up devices.json edits without a restart; browser reads also resync.
 DEVICE_RELOAD_SECONDS = 30
+HISTORY_SAVE_SECONDS = 60
 MAX_RESPONSE_BYTES = 1024 * 1024
 PUBLIC_DEVICE_FIELDS = ("id", "name", "label", "type", "accent")
 # Minimum spacing between the starts of live fetches to one device; below the
@@ -267,6 +271,70 @@ def telemetry_status(stats):
     return "degraded" if degraded else "up"
 
 
+UPTIME_WINDOW_SECONDS = 24 * 3600
+# Checks run at most ~25 s apart; a longer silence means the dashboard itself was not running.
+UPTIME_GAP_SECONDS = 60
+UPTIME_MIN_SECONDS = 300
+# A device that flaps every check still keeps a bounded history.
+UPTIME_MAX_SPANS = 2000
+
+
+def record_uptime(spans, at, up, resumed=True):
+    """Return spans of [start, end, up] wall-clock seconds extended by a check at ``at``.
+
+    The time since the previous check counts toward the new state. After a
+    silence longer than UPTIME_GAP_SECONDS, or with ``resumed`` false for the
+    first check after a restart, a new span starts, so time the dashboard was
+    not running counts neither up nor down.
+    """
+    if spans and at < spans[-1][1]:
+        return spans
+    spans = [span for span in spans if span[1] > at - UPTIME_WINDOW_SECONDS]
+    if resumed and spans and at - spans[-1][1] <= UPTIME_GAP_SECONDS:
+        start, end, last_up = spans[-1]
+        if last_up == up:
+            spans[-1] = [start, at, up]
+        else:
+            spans.append([end, at, up])
+    else:
+        spans.append([at, at, up])
+    return spans[-UPTIME_MAX_SPANS:]
+
+
+def uptime_summary(spans, now):
+    """Share of observed time up over the last 24 hours, and when the device last went down."""
+    window_start = now - UPTIME_WINDOW_SECONDS
+    observed = up_seconds = 0
+    last_down = None
+    previous_up = True
+    for start, end, up in spans:
+        if end <= window_start:
+            continue
+        length = max(0, min(end, now) - max(start, window_start))
+        observed += length
+        up_seconds += length if up else 0
+        if not up and previous_up:
+            last_down = start
+        previous_up = up
+    percent = math.floor(1000 * up_seconds / observed) / 10 if observed >= UPTIME_MIN_SECONDS else None
+    return {"percent": percent,
+            "lastDownAt": None if last_down is None else datetime.fromtimestamp(last_down, timezone.utc).isoformat()}
+
+
+def parse_uptime_history(data, now):
+    """Validate a saved history: {"devices": {id: [[start, end, up], ...]}} in order, none in the future."""
+    devices = data.get("devices") if isinstance(data, dict) else None
+    if not isinstance(devices, dict):
+        raise ValueError("expected an object with a devices object")
+    for spans in devices.values():
+        if not isinstance(spans, list) or not all(
+            isinstance(span, list) and len(span) == 3 and is_number(span[0]) and is_number(span[1])
+            and 0 <= span[0] <= span[1] <= now and isinstance(span[2], bool) for span in spans
+        ) or any(later[0] < earlier[1] for earlier, later in zip(spans, spans[1:])):
+            raise ValueError("expected each device to hold ordered [start, end, up] spans")
+    return devices
+
+
 def reject_constant(_value):
     raise ValueError("Invalid telemetry: non-finite JSON number")
 
@@ -441,9 +509,16 @@ def check_health(device):
 
 class DeviceMonitor:
     """Background checks shared by all clients, with one job per device."""
-    def __init__(self, fetch=fetch_device, health=check_health, now=time.monotonic, load=None):
+    def __init__(self, fetch=fetch_device, health=check_health, now=time.monotonic, load=None,
+                 history_path=None, wall=time.time):
         self._lock = threading.Lock()
         self._entries = {}
+        self._history = {}
+        # Devices with a check recorded since the history was loaded.
+        self._recorded = set()
+        self._history_path = history_path
+        self._saved_at = None
+        self._wall = wall
         self._fetch = fetch
         self._health = health
         self._now = now
@@ -458,6 +533,7 @@ class DeviceMonitor:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self.load_history()
         self._pool = ThreadPoolExecutor(max_workers=MAX_FETCH_WORKERS)
         self._thread = threading.Thread(target=self._run, daemon=True, name="device-monitor")
         self._thread.start()
@@ -469,12 +545,47 @@ class DeviceMonitor:
         if self._pool:
             self._pool.shutdown(wait=True, cancel_futures=True)
             self._pool = None
+        self.save_history()
 
     def _run(self):
         while not self._stop.is_set():
             self.reload_due()
             self.run_due()
+            if self._saved_at is None or self._now() - self._saved_at >= HISTORY_SAVE_SECONDS:
+                self.save_history()
             self._stop.wait(0.1)
+
+    def load_history(self):
+        if self._history_path is None:
+            return
+        try:
+            history = parse_uptime_history(json.loads(self._history_path.read_text()), self._wall())
+        except FileNotFoundError:
+            LOGGER.warning("No uptime history at %s; starting fresh", self._history_path)
+            history = {}
+        except (OSError, UnicodeError, ValueError, OverflowError) as error:
+            LOGGER.warning("Unreadable uptime history at %s (%s); starting fresh", self._history_path, error)
+            history = {}
+        with self._lock:
+            self._history = history
+            self._recorded = set()
+
+    def save_history(self):
+        """Write the history atomically, so a crash mid-write leaves the previous file intact."""
+        self._saved_at = self._now()
+        if self._history_path is None:
+            return
+        with self._lock:
+            payload = json.dumps({"devices": self._history})
+        temporary = self._history_path.with_name(self._history_path.name + ".tmp")
+        try:
+            with open(temporary, "w", encoding="utf-8") as file:
+                file.write(payload)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, self._history_path)
+        except OSError as error:
+            LOGGER.warning("Cannot save uptime history to %s: %s", self._history_path, error)
 
     def reload_due(self):
         """Load the device list on a timer so checks run before any browser asks."""
@@ -538,6 +649,20 @@ class DeviceMonitor:
             with self._lock:
                 entry["pending"] = False
                 self._active -= 1
+                down = self._is_down(entry)
+                # Until it answers a telemetry or health request, a failing device is
+                # only STALE: neither up nor down yet.
+                device_id = entry["device"]["id"]
+                known = (down or entry["last_good"] is not None or entry["failed_since"] is None
+                         or device_id in self._recorded)
+                # Scheduled downtime is unobserved time, not an outage.
+                if down and expected_offline(entry["device"].get("offlineHours"), datetime.now()):
+                    known = False
+                # A check that outlived its device's removal or endpoint change must not revive its history.
+                if known and self._entries.get(device_id) is entry:
+                    self._history[device_id] = record_uptime(self._history.get(device_id, []), self._wall(),
+                                                             not down, device_id in self._recorded)
+                    self._recorded.add(device_id)
 
     def _collect(self, entry):
         reachable = False
@@ -581,6 +706,7 @@ class DeviceMonitor:
             entry["device"] = dict(device)
             entries[device["id"]] = entry
         self._entries = entries
+        self._history = {device_id: spans for device_id, spans in self._history.items() if device_id in entries}
 
     def get(self, devices):
         local_now = datetime.now()
@@ -601,12 +727,14 @@ class DeviceMonitor:
                         result["online"] = False
                     result["lastGoodAt"] = (entry["last_good"] or {}).get("checkedAt")
                 result["checkedAt"] = entry["checked_at"]
+                result["availability"] = uptime_summary(self._history.get(entry["device"]["id"], []),
+                                                        self._wall())
                 result.update(public_device(entry["device"]))
                 results.append(result)
             return {"devices": results, "updatedAt": datetime.now(timezone.utc).isoformat()}
 
 
-DEVICE_MONITOR = DeviceMonitor(load=load_devices)
+DEVICE_MONITOR = DeviceMonitor(load=load_devices, history_path=UPTIME_HISTORY)
 
 
 def is_number(value):
@@ -803,6 +931,8 @@ if __name__ == "__main__":
     host = os.environ.get("MISSION_CONTROL_DASHBOARD_HOST", os.environ.get("MISSION_CONTROL_HOST", "0.0.0.0")).strip() or "0.0.0.0"
     port = int(os.environ.get("MISSION_CONTROL_DASHBOARD_PORT", "8080"))
     print(f"Mission Control dashboard listening on {host}:{port}", flush=True)
+    # systemd stops the service with SIGTERM; exiting through SystemExit runs the final history save.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     DEVICE_MONITOR.start()
     try:
         with ThreadingHTTPServer((host, port), Handler) as server:

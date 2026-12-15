@@ -1,8 +1,10 @@
 from tests import safety  # noqa: F401; no live monitoring
 
 import io
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from deploy import dashboard_server as dashboard
@@ -282,6 +284,98 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.monitor.get([])["devices"], [])
         self.check(0)
         self.fetch.assert_not_called()
+
+
+DAY = 1_800_000_000
+
+
+class UptimeHistoryTests(unittest.TestCase):
+    def record(self, *checks):
+        spans = []
+        for at, up in checks:
+            spans = dashboard.record_uptime(spans, DAY + at, up)
+        return spans
+
+    def test_checks_extend_spans_and_a_silent_dashboard_counts_neither_way(self):
+        spans = self.record((0, True), (10, True), (20, False), (30, False), (500, True), (490, False), (510, True))
+        self.assertEqual(spans, [[DAY, DAY + 10, True], [DAY + 10, DAY + 30, False], [DAY + 500, DAY + 510, True]])
+        summary = dashboard.uptime_summary([[DAY, DAY + 590, True], [DAY + 590, DAY + 600, False]], DAY + 600)
+        self.assertEqual(summary["percent"], 98.3)
+        self.assertEqual(summary["lastDownAt"], "2027-01-15T08:09:50+00:00")
+        gap = dashboard.uptime_summary([[DAY, DAY + 300, True], [DAY + 9000, DAY + 9300, False]], DAY + 9300)
+        self.assertEqual(gap["percent"], 50.0)
+
+    def test_window_clips_old_time_and_short_history_is_not_enough_data(self):
+        now = DAY + dashboard.UPTIME_WINDOW_SECONDS
+        spans = [[DAY - 1000, DAY + 100, False], [DAY + 100, now, True]]
+        self.assertEqual(dashboard.uptime_summary(spans, now)["percent"], 99.8)
+        self.assertEqual(dashboard.record_uptime(spans, now + 200, True), [[DAY + 100, now, True], [now + 200, now + 200, True]])
+        self.assertIsNone(dashboard.uptime_summary([[DAY - 900, DAY - 1, False], [DAY, now, True]], now)["lastDownAt"])
+        self.assertEqual(dashboard.uptime_summary([[DAY, DAY + 299, True]], DAY + 299),
+                         {"percent": None, "lastDownAt": None})
+
+    def test_outage_across_a_restart_keeps_its_first_down_time(self):
+        spans = [[DAY, DAY + 100, True], [DAY + 100, DAY + 200, False], [DAY + 900, DAY + 1000, False]]
+        self.assertEqual(dashboard.uptime_summary(spans, DAY + 1000)["lastDownAt"], "2027-01-15T08:01:40+00:00")
+
+    def test_scheduled_offline_hours_are_not_an_outage(self):
+        clock, real = {"now": 0}, dashboard.datetime
+        device = {**DEVICE, "offlineHours": "23:00-09:00"}
+        fetch = Mock(return_value={"online": True, "status": "up"})
+        monitor = dashboard.DeviceMonitor(fetch=fetch, health=Mock(return_value=False), now=lambda: clock["now"],
+                                          wall=lambda: DAY + clock["now"])
+        monitor._pool = ManualPool()
+        def run(until, hour):
+            fake = Mock(now=lambda tz=None: real(2026, 12, 15, hour, tzinfo=tz), fromtimestamp=real.fromtimestamp)
+            with patch.object(dashboard, "datetime", fake):
+                for clock["now"] in range(clock["now"], until):
+                    monitor.get([device])
+                    monitor.run_due()
+                    monitor._pool.finish()
+                return monitor.get([device])["devices"][0]["availability"]
+        run(400, 22)
+        fetch.side_effect = OSError("powered off")
+        self.assertEqual(run(800, 3), {"percent": 100.0, "lastDownAt": None})
+        self.assertIsNotNone(run(1200, 12)["lastDownAt"])
+
+    def test_monitor_records_down_time_and_reloads_it_after_a_restart(self):
+        clock = {"now": 0}
+        fetch = Mock(return_value={"online": True, "status": "up"})
+        health = Mock(return_value=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "uptime-history.json"
+            def monitor():
+                result = dashboard.DeviceMonitor(fetch=fetch, health=health, now=lambda: clock["now"],
+                                                 history_path=path, wall=lambda: DAY + clock["now"])
+                result.load_history()
+                result._pool = ManualPool()
+                return result
+            first = monitor()
+            fetch.side_effect = OSError("private endpoint")
+            for clock["now"] in range(0, 60):
+                first.get([DEVICE])
+                first.run_due()
+                first._pool.finish()
+            fetch.side_effect = None
+            health.return_value = True
+            for clock["now"] in range(60, 400):
+                first.run_due()
+                first._pool.finish()
+            first.save_history()
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            clock["now"] = 430
+            second = monitor()
+            second.get([DEVICE])
+            second.run_due()
+            second._pool.finish()
+            availability = second.get([DEVICE])["devices"][0]["availability"]
+            self.assertEqual(availability["percent"], 88.1)
+            self.assertEqual(availability["lastDownAt"], "2027-01-15T08:00:10+00:00")
+            for corrupt in ("{broken", '{"devices": {"pc": [[1e15, 1e15, false]]}}', '{"devices": {"pc": [[1%s, 1, true]]}}' % ("0" * 400),
+                            f'{{"devices": {{"pc": [[{DAY}, {DAY + 400}, true], [{DAY + 10}, {DAY + 20}, false]]}}}}'):
+                path.write_text(corrupt)
+                with self.subTest(corrupt=corrupt[:30]), self.assertLogs(dashboard.LOGGER, "WARNING"):
+                    self.assertIsNone(monitor().get([DEVICE])["devices"][0]["availability"]["percent"])
 
 
 class HealthTests(unittest.TestCase):

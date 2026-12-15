@@ -8,6 +8,7 @@ dist/
 # Private runtime configuration
 devices.json
 deploy/devices.server.json
+uptime-history.json*
 
 # Python and editor-generated files
 __pycache__/
