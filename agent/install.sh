@@ -33,7 +33,15 @@ while (($#)); do
 done
 
 [[ -z "$host" || "$host" =~ ^[A-Za-z0-9.:_-]+$ ]] || { echo "Invalid --host: $host" >&2; exit 2; }
-[[ -z "$port" || ( "$port" =~ ^[0-9]+$ && "$port" -ge 1 && "$port" -le 65535 ) ]] || { echo "Invalid --port: $port" >&2; exit 2; }
+[[ -z "$port" || ( "$port" =~ ^[1-9][0-9]*$ && "$port" -le 65535 ) ]] || { echo "Invalid --port: $port" >&2; exit 2; }
+
+token=""
+if [[ -n "$token_file" ]]; then
+  token="$(head -n 1 -- "$token_file")"
+  token="${token#MISSION_CONTROL_AGENT_TOKEN=}"
+  token="${token//[[:space:]]/}"
+  [[ -n "$token" ]] || { echo "No token found in $token_file" >&2; exit 2; }
+fi
 
 src_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/mission-control"
@@ -47,10 +55,6 @@ install -D -m 755 "$src_dir/telemetry_agent.py" "$data_dir/telemetry_agent.py"
 install -D -m 644 "$src_dir/$unit" "$unit_dir/$unit"
 
 if [[ -n "$token_file" ]]; then
-  token="$(head -n 1 -- "$token_file")"
-  token="${token#MISSION_CONTROL_AGENT_TOKEN=}"
-  token="${token//[[:space:]]/}"
-  [[ -n "$token" ]] || { echo "No token found in $token_file" >&2; exit 2; }
   mkdir -p "$(dirname "$token_env")"
   (umask 077 && printf 'MISSION_CONTROL_AGENT_TOKEN=%s\n' "$token" > "$token_env.tmp")
   mv -f "$token_env.tmp" "$token_env"

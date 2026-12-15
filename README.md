@@ -236,6 +236,7 @@ Environment=MISSION_CONTROL_HOST=127.0.0.1
 Some PCI IDs cover several similar GPU models. If the agent shows the wrong model, set the exact name in a drop-in (`systemctl --user edit mission-control-agent.service`), which the script leaves alone:
 
 ```ini
+[Service]
 Environment="MISSION_CONTROL_GPU_NAME=Radeon RX 9070"
 ```
 
@@ -249,6 +250,7 @@ mkdir -p ~/.config/mission-control
 Then install it with `agent/install.sh --token-file ~/.config/mission-control/agent-token.env`, which keeps the file at mode 0600 and references it from the drop-in. The token stays installed on later runs until you pass a new `--token-file`. For a manual setup, add this line to the drop-in:
 
 ```ini
+[Service]
 EnvironmentFile=%h/.config/mission-control/agent-token.env
 ```
 
