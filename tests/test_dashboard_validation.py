@@ -40,6 +40,8 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertLogs(dashboard.LOGGER, "WARNING"):
                 self.assertEqual(dashboard.validate_devices([{**DEVICE, "offlineHours": bad}]), [DEVICE])
                 self.assertFalse(dashboard.expected_offline(bad, at(8, 0)))
+            with self.assertNoLogs(dashboard.LOGGER, "WARNING"):
+                dashboard.validate_devices([{**DEVICE, "offlineHours": bad}])
 
     def test_api_config_failure_has_error_status(self):
         handler = object.__new__(dashboard.Handler)

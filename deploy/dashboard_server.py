@@ -91,6 +91,8 @@ def failed_device(device, error):
             "checkedAt": datetime.now(timezone.utc).isoformat(), "usage": {}, "specs": {}}
 
 
+# Devices are validated on every API request, so each bad window is logged once.
+_logged_offline_hours = set()
 OFFLINE_HOURS = re.compile(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)")
 
 
@@ -144,7 +146,10 @@ def validate_devices(data):
             if not valid:
                 raise ConfigurationError(f"Device {index + 1} needs an HTTP(S) endpoint without credentials")
         if "offlineHours" in device and parse_offline_hours(device["offlineHours"]) is None:
-            LOGGER.warning("Ignoring device %r offlineHours; expected HH:MM-HH:MM", device["id"])
+            bad = (device["id"], repr(device["offlineHours"]))
+            if bad not in _logged_offline_hours:
+                _logged_offline_hours.add(bad)
+                LOGGER.warning("Ignoring device %r offlineHours; expected HH:MM-HH:MM", device["id"])
             del device["offlineHours"]
     return data
 
