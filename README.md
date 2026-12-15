@@ -235,12 +235,29 @@ Some PCI IDs cover several similar GPU models. If the agent shows the wrong mode
 Environment="MISSION_CONTROL_GPU_NAME=Radeon RX 9070"
 ```
 
+To require a shared token on the data endpoints, put it in a file only you can read:
+
+```bash
+mkdir -p ~/.config/mission-control
+(umask 077 && printf 'MISSION_CONTROL_AGENT_TOKEN=%s\n' "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" > ~/.config/mission-control/agent-token.env)
+```
+
+Then add this line to the unit:
+
+```ini
+EnvironmentFile=%h/.config/mission-control/agent-token.env
+```
+
+Use `EnvironmentFile=` rather than an inline `Environment=` line, because inline values appear in `systemctl show` output and in a unit file that is usually world-readable. With a token set, `/api/agent/stats` and `/api/agent/live` answer 401 unless the request carries `Authorization: Bearer <token>`. `/api/health` stays open; it returns only `{"ok": true}`, and the dashboard uses it to tell a slow agent from an unreachable one. Leave the variable unset to keep the agent open.
+
 Check that the agent responds:
 
 ```bash
 curl http://127.0.0.1:4242/api/agent/stats
 curl http://127.0.0.1:4242/api/agent/live
 ```
+
+With a token set, add `-H "Authorization: Bearer <token>"` to the data requests.
 
 ## Production dashboard service
 
@@ -261,6 +278,8 @@ sudo loginctl enable-linger "$USER"
 The production dashboard listens on `0.0.0.0:8080`. Set `MISSION_CONTROL_DASHBOARD_PORT` to change the port. Set `MISSION_CONTROL_DASHBOARD_HOST` or `MISSION_CONTROL_HOST` to bind to one IP. Set `MISSION_CONTROL_DEVICES` to load a configuration from outside the application directory, and `MISSION_CONTROL_DIST` to serve a frontend build from another directory.
 
 The dashboard answers 403 unless the request's `Host` is a loopback, private, link-local or Tailscale IP, a single-label name such as `localhost` or a MagicDNS short name, or a name under `.ts.net`. This blocks DNS rebinding. To reach it through another DNS name, list that name in `MISSION_CONTROL_ALLOWED_HOSTS`, separated by commas.
+
+If your agents use a token, give the dashboard the same `MISSION_CONTROL_AGENT_TOKEN` through an `EnvironmentFile=` line with mode 0600, as in the agent setup. The dashboard sends it to every agent and never to `/api/health`. Agents without a token ignore it. A device whose agent rejects the token shows "Agent rejected the request; check MISSION_CONTROL_AGENT_TOKEN".
 
 ## Docker monitoring
 
@@ -360,10 +379,11 @@ Don't forward these ports on your router. Use Tailscale grants or ACLs to limit 
 
 ## Security considerations
 
-- The dashboard and the agent have no authentication of their own.
+- The dashboard has no authentication of its own. The agent is open unless you set `MISSION_CONTROL_AGENT_TOKEN`, which then guards its data endpoints with one token shared by all agents and the dashboard.
 - The dashboard rejects requests whose `Host` header isn't a private address or an allowed name, so a page on another site can't read it through DNS rebinding.
-- Bind them only to trusted networks, preferably a tailnet with access controls.
+- Bind both only to trusted networks, preferably a tailnet with access controls.
 - Never expose ports 4242, 4243, or 8080 to the public internet.
+- The token travels over plain HTTP. Use it alongside a trusted network such as a tailnet, not instead of one.
 - Keep real device configuration out of Git. The repository ignores both runtime JSON files.
 - Don't put auth keys, API tokens, passwords, or reusable Tailscale credentials in device configuration.
 - Telemetry reveals host hardware, usage, service names, and container names. Treat it as private data.

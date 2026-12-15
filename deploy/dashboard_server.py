@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parent
 DEVICES = Path(os.environ.get("MISSION_CONTROL_DEVICES", ROOT / "devices.json"))
 DIST = Path(os.environ.get("MISSION_CONTROL_DIST", ROOT / "dist"))
 MAX_FETCH_WORKERS = 8
+AGENT_TOKEN = os.environ.get("MISSION_CONTROL_AGENT_TOKEN", "").strip()
+AGENT_AUTH_ERROR = "Agent rejected the request; check MISSION_CONTROL_AGENT_TOKEN"
 LOGGER = logging.getLogger(__name__)
 def resolve_disk_thresholds(warn_raw=None, crit_raw=None, default_warn=80.0, default_crit=90.0):
     """Parse disk pressure ceilings, falling back safely on malformed or inverted overrides."""
@@ -258,6 +260,12 @@ def read_stats(request, timeout):
     return validate_stats(json.loads(body, parse_constant=reject_constant))
 
 
+def agent_request(url):
+    """A data request to an agent; health checks stay unauthenticated and never carry the token."""
+    headers = {"Authorization": f"Bearer {AGENT_TOKEN}"} if AGENT_TOKEN else {}
+    return urllib.request.Request(url, headers=headers)
+
+
 def agent_base(device):
     """The agent URL for a device, or "" for a demo device."""
     endpoint = (device.get("endpoint") or "").strip().rstrip("/")
@@ -363,7 +371,7 @@ def fetch_device(device):
     if not endpoint:
         return device_result(device, demo_stats(device))
     try:
-        request = urllib.request.Request(f"{endpoint}/api/agent/stats")
+        request = agent_request(f"{endpoint}/api/agent/stats")
         try:
             stats = read_stats(request, timeout=4)
         except (TimeoutError, socket.timeout, urllib.error.URLError) as error:
@@ -374,7 +382,9 @@ def fetch_device(device):
         return device_result(device, stats)
     except ValueError as error:
         return failed_device(device, error)
-    except (OSError, urllib.error.URLError):
+    except (OSError, urllib.error.URLError) as error:
+        if isinstance(error, urllib.error.HTTPError) and error.code == 401:
+            return failed_device(device, AGENT_AUTH_ERROR)
         return failed_device(device, "Telemetry endpoint unavailable or timed out")
 
 
@@ -520,6 +530,8 @@ class DeviceMonitor:
                 entry["recovering_since"] = None
                 entry["failed_since"] = None
                 entry["error"] = None
+            elif result and result.get("error") == AGENT_AUTH_ERROR:
+                self._mark_failed(entry, AGENT_AUTH_ERROR, reachable)
             else:
                 self._mark_failed(entry, "Telemetry delayed; device responds to health checks" if reachable
                                   else "Telemetry unavailable; checking connection", reachable)
@@ -606,7 +618,7 @@ def fetch_live(device):
     if not endpoint:
         return demo_live(device)
     try:
-        with open_endpoint(f"{endpoint}/api/agent/live", timeout=LIVE_TIMEOUT_SECONDS) as response:
+        with open_endpoint(agent_request(f"{endpoint}/api/agent/live"), timeout=LIVE_TIMEOUT_SECONDS) as response:
             body = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as error:
         if error.code == 404:

@@ -147,9 +147,10 @@ class AgentCacheTests(unittest.TestCase):
 
 
 class AgentApiTests(unittest.TestCase):
-    def handler(self, path):
+    def handler(self, path, headers=None):
         handler = object.__new__(agent.Handler)
         handler.path = path
+        handler.headers = headers or {}
         handler.send_response = Mock()
         handler.send_header = Mock()
         handler.end_headers = Mock()
@@ -175,6 +176,25 @@ class AgentApiTests(unittest.TestCase):
             health.do_GET()
             self.assertEqual(json.loads(health.wfile.getvalue()), {"ok": True})
             cache.get.assert_not_called()
+
+    def test_token_guards_data_routes_but_not_health(self):
+        with patch.object(agent, "AGENT_TOKEN", "fixture-token"), patch.object(agent, "STATS_CACHE") as cache, \
+                patch.object(agent, "LIVE_SAMPLER") as sampler:
+            cache.get.return_value = sampler.get.return_value = ({"online": True}, 200)
+            for path in ("/api/agent/stats", "/api/agent/live"):
+                for header, status in ((None, 401), ("Bearer wrong", 401), ("Bearer fixture-tokén", 401),
+                                       ("fixture-token", 401), ("Bearer fixture-token", 200)):
+                    with self.subTest(path=path, header=header):
+                        handler = self.handler(path, {"Authorization": header} if header else None)
+                        handler.do_GET()
+                        handler.send_response.assert_called_once_with(status)
+                        self.assertNotIn("fixture-token", handler.wfile.getvalue().decode())
+                        if status == 401:
+                            handler.send_header.assert_any_call("WWW-Authenticate", "Bearer")
+            self.assertEqual((cache.get.call_count, sampler.get.call_count), (1, 1))
+            health = self.handler("/api/health")
+            health.do_GET()
+            health.send_response.assert_called_once_with(200)
 
 
 class LiveTelemetryTests(unittest.TestCase):
