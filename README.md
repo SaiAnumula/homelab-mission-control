@@ -260,6 +260,8 @@ sudo loginctl enable-linger "$USER"
 
 The production dashboard listens on `0.0.0.0:8080`. Set `MISSION_CONTROL_DASHBOARD_PORT` to change the port. Set `MISSION_CONTROL_DASHBOARD_HOST` or `MISSION_CONTROL_HOST` to bind to one IP. Set `MISSION_CONTROL_DEVICES` to load a configuration from outside the application directory, and `MISSION_CONTROL_DIST` to serve a frontend build from another directory.
 
+The dashboard answers 403 unless the request's `Host` is a loopback, private, link-local or Tailscale IP, a single-label name such as `localhost` or a MagicDNS short name, or a name under `.ts.net`. This blocks DNS rebinding. To reach it through another DNS name, list that name in `MISSION_CONTROL_ALLOWED_HOSTS`, separated by commas.
+
 ## Docker monitoring
 
 The agent queries the Docker Engine API directly over the local Unix socket (`/var/run/docker.sock`, or `DOCKER_HOST=unix://...` when set) as its service user. If that user can't reach the Docker socket, add it to the `docker` group:
@@ -359,6 +361,7 @@ Don't forward these ports on your router. Use Tailscale grants or ACLs to limit 
 ## Security considerations
 
 - The dashboard and the agent have no authentication of their own.
+- The dashboard rejects requests whose `Host` header isn't a private address or an allowed name, so a page on another site can't read it through DNS rebinding.
 - Bind them only to trusted networks, preferably a tailnet with access controls.
 - Never expose ports 4242, 4243, or 8080 to the public internet.
 - Keep real device configuration out of Git. The repository ignores both runtime JSON files.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static Mission Control host and remote telemetry aggregator."""
 
+import ipaddress
 import json
 import logging
 import math
@@ -676,11 +677,38 @@ class LiveMonitor:
 
 
 LIVE_MONITOR = LiveMonitor()
+TAILSCALE_NETWORKS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+ALLOWED_HOSTS = frozenset(name.strip().lower().rstrip(".")
+                          for name in os.environ.get("MISSION_CONTROL_ALLOWED_HOSTS", "").split(",") if name.strip())
+
+
+def host_allowed(header, extra=ALLOWED_HOSTS):
+    """Accept only Host values a private deployment answers to, so DNS rebinding cannot read the API."""
+    host = (header or "").strip().lower()
+    if host.startswith("["):
+        host = host[1:].partition("]")[0]
+    elif host.count(":") == 1:
+        host = host.partition(":")[0]
+    host = host.rstrip(".")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return (bool(host) and ":" not in host
+                and ("." not in host or host.endswith(".ts.net") or host in extra))
+    return ip.is_loopback or ip.is_private or ip.is_link_local or any(ip in net for net in TAILSCALE_NETWORKS)
 
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(DIST), **kwargs)
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if host_allowed(self.headers.get("Host")):
+            return True
+        self.send_error(403, "Host not allowed")
+        return False
 
     def do_GET(self):
         path = urlsplit(self.path).path.rstrip("/") or "/"

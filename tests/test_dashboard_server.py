@@ -126,6 +126,25 @@ class DashboardHandlerRoutingTests(unittest.TestCase):
         handler.do_GET()
         handler.send_json.assert_called_once_with({"error": "Not found"}, status=404)
 
+    def test_host_allowlist_blocks_rebinding_names(self):
+        allowed = ("127.0.0.1:8080", "localhost", "LOCALHOST.", "[::1]:8080", "192.168.1.5", "169.254.1.1",
+                   "100.101.102.103:8080", "[fd7a:115c:a1e0::1]", "dashboard:8080", "box.tail0.ts.net.",
+                   "board.lan")
+        denied = (None, "", "attacker.example", "8.8.8.8", "[2606:4700::1111]", "ts.net", "a:b:c", "x.ts.net.evil")
+        for host in allowed + denied:
+            with self.subTest(host=host):
+                self.assertEqual(dashboard_server.host_allowed(host, extra={"board.lan"}), host in allowed)
+
+    def test_disallowed_host_gets_403_before_routing(self):
+        for host, ok in ((b"attacker.example", False), (b"127.0.0.1:8080", True)):
+            handler = object.__new__(dashboard_server.Handler)
+            handler.raw_requestline = b"GET /api/devices HTTP/1.1\r\n"
+            handler.rfile, handler.wfile = io.BytesIO(b"Host: " + host + b"\r\n\r\n"), io.BytesIO()
+            handler.client_address, handler.request_version = ("127.0.0.1", 1), "HTTP/1.1"
+            with self.subTest(host=host), patch.object(handler, "log_message"):
+                self.assertEqual(handler.parse_request(), ok)
+                self.assertEqual(b" 403 " in handler.wfile.getvalue(), not ok)
+
     def test_spa_traversal_path_rewrites_to_index_html(self):
         handler = object.__new__(dashboard_server.Handler)
         handler.path = "/../etc/passwd"
