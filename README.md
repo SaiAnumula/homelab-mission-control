@@ -208,28 +208,32 @@ To load a different configuration file, set `MISSION_CONTROL_DEVICES=/path/to/de
 
 ## Telemetry agent setup
 
-Copy these files to the monitored Linux machine:
-
-- `agent/telemetry_agent.py` to `~/.local/share/mission-control/telemetry_agent.py`
-- `agent/mission-control-agent.service` to `~/.config/systemd/user/mission-control-agent.service`
-
-Then enable the service:
+On the monitored Linux machine, from a checkout of this repository:
 
 ```bash
-chmod 755 ~/.local/share/mission-control/telemetry_agent.py
-systemctl --user daemon-reload
-systemctl --user enable --now mission-control-agent.service
+agent/install.sh
 sudo loginctl enable-linger "$USER"
 ```
 
-The agent listens on `0.0.0.0:4242` by default. To change the port, or to bind only to localhost or a Tailscale address, add these lines to the unit:
+The script copies `agent/telemetry_agent.py` to `~/.local/share/mission-control/` and the user unit to `~/.config/systemd/user/` (honoring `XDG_DATA_HOME` and `XDG_CONFIG_HOME`), writes its settings to a drop-in at `mission-control-agent.service.d/install.conf`, then reloads systemd and enables and restarts the service. Run it again to update in place. `agent/install.sh --help` lists the options.
+
+The agent listens on `0.0.0.0:4242` by default. To change the port, or to bind only to localhost or a Tailscale address:
+
+```bash
+agent/install.sh --host 127.0.0.1 --port 4300
+```
+
+The drop-in is rewritten on each run, so pass `--host` and `--port` again when you update.
+
+Manual setup, without the script: copy the two files to the paths above, `chmod 755` the agent, then run `systemctl --user daemon-reload` and `systemctl --user enable --now mission-control-agent.service`. Settings go in a drop-in from `systemctl --user edit mission-control-agent.service`, for example:
 
 ```ini
-Environment=MISSION_CONTROL_PORT=4243
+[Service]
+Environment=MISSION_CONTROL_PORT=4300
 Environment=MISSION_CONTROL_HOST=127.0.0.1
 ```
 
-Some PCI IDs cover several similar GPU models. If the agent shows the wrong model, set the exact name:
+Some PCI IDs cover several similar GPU models. If the agent shows the wrong model, set the exact name in a drop-in (`systemctl --user edit mission-control-agent.service`), which the script leaves alone:
 
 ```ini
 Environment="MISSION_CONTROL_GPU_NAME=Radeon RX 9070"
@@ -242,7 +246,7 @@ mkdir -p ~/.config/mission-control
 (umask 077 && printf 'MISSION_CONTROL_AGENT_TOKEN=%s\n' "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" > ~/.config/mission-control/agent-token.env)
 ```
 
-Then add this line to the unit:
+Then install it with `agent/install.sh --token-file ~/.config/mission-control/agent-token.env`, which keeps the file at mode 0600 and references it from the drop-in. The token stays installed on later runs until you pass a new `--token-file`. For a manual setup, add this line to the drop-in:
 
 ```ini
 EnvironmentFile=%h/.config/mission-control/agent-token.env
