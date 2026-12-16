@@ -17,6 +17,7 @@ export function deviceStatus(device, stale = false, now = Date.now()) {
   const checked = Date.parse(device.checkedAt)
   const collected = device.collectedAt ? Date.parse(device.collectedAt) : checked
   if (stale || device.status === 'stale') return 'stale'
+  if (device.status === 'offline') return 'offline'
   if (device.status === 'down') return 'down'
   if (!Number.isFinite(checked) || !Number.isFinite(collected) || now - Math.min(checked, collected) > FRESHNESS_MS) return 'stale'
   if (!device.online) return 'down'
@@ -41,7 +42,8 @@ export function validateTelemetry(data) {
   }
   return data
 }
-const hasProblem = device => ['stale', 'down'].includes(device.status) || !device.online
+// Expected offline devices are neither problems nor reasons to poll fast.
+const hasProblem = device => device.status !== 'offline' && (['stale', 'down'].includes(device.status) || !device.online)
 export function createPoller({ fetcher = fetch, onData, onError, onLoading, onSchedule, interval = 10000, fastInterval = 1000, fastWindow = 15000, timeout = 6000, schedule = setTimeout, cancel = clearTimeout, now = Date.now }) {
   let pending, controller, next, deadline, errorSince, stopped = false
   // When each problem was first seen: new problems poll fast, lasting ones fall back to the normal interval.

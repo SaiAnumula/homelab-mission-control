@@ -3,6 +3,7 @@ from tests import safety  # noqa: F401; deny live I/O in targeted test runs
 import io
 import json
 import unittest
+from datetime import datetime
 from unittest.mock import Mock, patch
 
 from deploy import dashboard_server as dashboard
@@ -25,6 +26,22 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(dashboard.validate_devices([]), [])
         device = {"id": "fixture", "name": "Fixture"}
         self.assertEqual(dashboard.validate_devices([device]), [device])
+
+    def test_offline_hours_wrap_midnight_and_bad_values_are_dropped(self):
+        def at(hour, minute):
+            return datetime(2026, 12, 15, hour, minute)
+        for window, inside, outside in (("00:00-10:00", (at(0, 0), at(9, 59)), (at(10, 0), at(23, 59))),
+                                        ("23:00-09:00", (at(23, 0), at(0, 30), at(8, 59)), (at(9, 0), at(22, 59)))):
+            for moment in inside:
+                self.assertTrue(dashboard.expected_offline(window, moment), (window, moment))
+            for moment in outside:
+                self.assertFalse(dashboard.expected_offline(window, moment), (window, moment))
+        for bad in ("24:00-01:00", "1:00-2:00", "08:00-08:00", "08:00", 800, None):
+            with self.subTest(bad=bad), self.assertLogs(dashboard.LOGGER, "WARNING"):
+                self.assertEqual(dashboard.validate_devices([{**DEVICE, "offlineHours": bad}]), [DEVICE])
+                self.assertFalse(dashboard.expected_offline(bad, at(8, 0)))
+            with self.assertNoLogs(dashboard.LOGGER, "WARNING"):
+                dashboard.validate_devices([{**DEVICE, "offlineHours": bad}])
 
     def test_api_config_failure_has_error_status(self):
         handler = object.__new__(dashboard.Handler)

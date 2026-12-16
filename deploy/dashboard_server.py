@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import random
+import re
 import socket
 import threading
 import time
@@ -90,6 +91,31 @@ def failed_device(device, error):
             "checkedAt": datetime.now(timezone.utc).isoformat(), "usage": {}, "specs": {}}
 
 
+# Devices are validated on every API request, so each bad window is logged once.
+_logged_offline_hours = set()
+OFFLINE_HOURS = re.compile(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)")
+
+
+def parse_offline_hours(value):
+    """Return an "HH:MM-HH:MM" window as (start, end) minutes after midnight, or None."""
+    match = OFFLINE_HOURS.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        return None
+    start_h, start_m, end_h, end_m = map(int, match.groups())
+    start, end = start_h * 60 + start_m, end_h * 60 + end_m
+    return (start, end) if start != end else None
+
+
+def expected_offline(value, moment):
+    """Whether a naive local time falls in the window; a window may wrap past midnight."""
+    window = parse_offline_hours(value)
+    if window is None:
+        return False
+    start, end = window
+    minute = moment.hour * 60 + moment.minute
+    return start <= minute < end if start < end else minute >= start or minute < end
+
+
 def validate_devices(data):
     if not isinstance(data, list) or len(data) > 64:
         raise ConfigurationError("Device configuration must be a JSON array of at most 64 devices")
@@ -119,6 +145,12 @@ def validate_devices(data):
                 valid = False
             if not valid:
                 raise ConfigurationError(f"Device {index + 1} needs an HTTP(S) endpoint without credentials")
+        if "offlineHours" in device and parse_offline_hours(device["offlineHours"]) is None:
+            bad = (device["id"], repr(device["offlineHours"]))
+            if bad not in _logged_offline_hours:
+                _logged_offline_hours.add(bad)
+                LOGGER.warning("Ignoring device %r offlineHours; expected HH:MM-HH:MM", device["id"])
+            del device["offlineHours"]
     return data
 
 
@@ -551,6 +583,7 @@ class DeviceMonitor:
         self._entries = entries
 
     def get(self, devices):
+        local_now = datetime.now()
         with self._lock:
             self._sync(devices)
             results = []
@@ -561,6 +594,9 @@ class DeviceMonitor:
                 if entry["recovering"] or entry["last_good"] is None:
                     down = self._is_down(entry)
                     result.update(status="down" if down else "stale", error=entry["error"])
+                    hours = entry["device"].get("offlineHours")
+                    if expected_offline(hours, local_now):
+                        result.update(status="offline", error=f"Expected offline {hours}")
                     if down:
                         result["online"] = False
                     result["lastGoodAt"] = (entry["last_good"] or {}).get("checkedAt")

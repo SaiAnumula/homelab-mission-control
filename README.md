@@ -125,8 +125,9 @@ The dashboard server checks devices in background workers that every browser cli
 | UP | The last telemetry request succeeded | 10 seconds after the check finishes |
 | STALE | Telemetry is failing | Every second for the first 10 seconds of the failure, then every 15 seconds |
 | DOWN | Health checks have failed for 10 seconds | Every 15 seconds |
+| OFFLINE | The device would be STALE or DOWN, but the time is inside its `offlineHours` window | Same as STALE or DOWN |
 
-While a device is failing, each check first calls its `/api/health` endpoint with a one-second timeout. A successful health check triggers a telemetry request right away, and fresh telemetry returns the device to UP. A device that answers health checks stays STALE and never becomes DOWN, however long its telemetry fails. STALE and DOWN cards keep the last good readings and label them as outdated. A device also shows STALE while its first check runs.
+While a device is failing, each check first calls its `/api/health` endpoint with a one-second timeout. A successful health check triggers a telemetry request right away, and fresh telemetry returns the device to UP. A device that answers health checks stays STALE and never becomes DOWN, however long its telemetry fails. STALE, DOWN and OFFLINE cards keep the last good readings and label them as outdated. An OFFLINE device is shown muted, never triggers fast browser polling, and does not count against NETWORK UP in the header. A device that answers inside its window still shows UP. A device also shows STALE while its first check runs.
 
 Checks for one device never overlap. The server runs at most eight checks at once, so a large installation can delay checks.
 
@@ -186,6 +187,7 @@ Each device supports these fields:
 | `type` | Icon type: `pc`, `server`, or `laptop` |
 | `endpoint` | An HTTP(S) agent URL, `local` for an agent on the dashboard host, or `demo` (or no endpoint) for synthetic data |
 | `accent` | Card color: `green`, `cyan`, or `amber` |
+| `offlineHours` | Optional daily window such as `00:00-10:00` or `23:00-09:00`, in the dashboard host's local time, when the device is expected to be off. An invalid value is logged and ignored |
 
 Example remote endpoint:
 
