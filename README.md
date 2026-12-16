@@ -33,18 +33,9 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 
 ## Architecture
 
-```text
-Browser
-  └── Dashboard host (:8080 production or :5173 development)
-        ├── Main PC telemetry agent (:4242)
-        ├── Home Server telemetry agent (:4242)
-        └── Additional telemetry agents (:4242)
-              ├── /proc and /sys hardware metrics
-              ├── Docker socket
-              └── systemctl
-```
+![Data flow: the dashboard server on port 8080 reads a private device list, checks the Host header of each request, polls the telemetry agent on port 4242 on each host every 10 seconds, and fetches live readings while a browser asks for them. It sends a bearer token on stats and live requests when one is set. The browser polls /api/devices every 10 seconds and /api/live every second.](docs/architecture.svg)
 
-Each monitored Linux machine runs `agent/telemetry_agent.py`. The dashboard host reads a private device list, polls `/api/agent/stats` on each endpoint in the background, and serves the combined result to the React frontend. Keep agent endpoints reachable only from a trusted LAN, VPN, or tailnet.
+Each monitored Linux machine runs `agent/telemetry_agent.py` on port 4242. The dashboard server, `deploy/dashboard_server.py`, reads a private device list, polls each agent's `/api/agent/stats` every 10 seconds in the background, and serves the combined result at `/api/devices`. When a device fails, the server checks `/api/health` to tell a slow agent from an unreachable one. While a browser asks for `/api/live`, the server also fetches `/api/agent/live` from each agent. The server listens on port 8080. In development, Vite serves the frontend on port 5173 and proxies `/api` to the server. Keep agent endpoints reachable only from a trusted LAN, VPN, or tailnet.
 
 ## Design notes
 
