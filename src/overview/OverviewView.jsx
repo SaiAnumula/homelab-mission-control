@@ -9,6 +9,12 @@ function Timestamp({ iso }) {
   return Number.isFinite(time) ? <time dateTime={iso} title={new Date(time).toLocaleString()}>{clock.format(time)}</time> : <>Waiting</>
 }
 
+function Availability({ availability }) {
+  if (!availability) return null
+  if (availability.percent == null) return <span>Not enough uptime data yet</span>
+  return <span>{availability.percent}% up, 24h{availability.lastDownAt && <> · Last down <Timestamp iso={availability.lastDownAt}/></>}</span>
+}
+
 function DeviceCard({ device, status, live, history }) {
   const Icon = icons[device.type] || Server
   const outdated = ['stale', 'down', 'offline'].includes(status)
@@ -37,6 +43,7 @@ function DeviceCard({ device, status, live, history }) {
     <Inventory device={device}/>
     <div className="checked">
       <span>{!fresh && 'Snapshot · '}Last checked <Timestamp iso={device.checkedAt}/></span>
+      <Availability availability={device.availability}/>
       {device.agent_hash && <span>Agent <code>{device.agent_hash}</code></span>}
     </div>
   </article>

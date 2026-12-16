@@ -18,6 +18,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - Docker container state, uptime, and health status, with `NO CHECK` marking containers whose image defines no healthcheck
 - systemd service monitoring for the units you list, such as game servers
 - UP, DOWN, DEGRADED, and STALE status per device, with last-checked times
+- Availability over the last 24 hours and the time of the last outage, kept across restarts
 - Old readings stay on screen during an outage, labeled as outdated
 - A manual refresh button
 - Overview and Focus layouts, terminal and clean styles, and auto, light or dark themes, chosen from a settings popup
@@ -133,6 +134,19 @@ Checks for one device never overlap. The server runs at most eight checks at onc
 
 A reachable device shows DEGRADED instead of UP when a monitored service is inactive, a container is unhealthy or starting, a drive reports warning or failing, a mount crosses its disk pressure threshold, or a Btrfs mount reports non-zero device errors. A container without a healthcheck shows `NO CHECK` but does not degrade the device, and a Btrfs collector that cannot read its counters shows as unavailable rather than failing.
 
+### Availability history
+
+Each card's footer shows how much of the last 24 hours the device was up, such as `99.2% up, 24h`, and when it last went DOWN. The server records each check's result, so the numbers don't depend on an open browser and survive page reloads.
+
+- A device counts as down only while its status is DOWN. STALE and DEGRADED count as up.
+- After the dashboard starts, a device counts as neither until it answers a telemetry or health check, or turns DOWN.
+- The time since the previous check counts toward the new state.
+- Time the dashboard itself was not running counts as neither up nor down. That covers a restart and any stretch of more than 60 seconds without a check.
+- A device inside its `offlineHours` counts as neither, so a PC that sleeps overnight doesn't lose availability or show a scheduled shutdown as its last outage.
+- The card shows "Not enough uptime data yet" until the server has 5 minutes of checks for the device. The percentage rounds down, so any outage keeps it below 100%.
+
+The server saves the history to `uptime-history.json` in the same directory as the device configuration, once a minute and on shutdown. It writes a temporary file and renames it over the old one, so a crash mid-write keeps the previous copy. The file holds 24 hours of state changes per device, and Git ignores it. The dashboard drops history for devices removed from the configuration. A missing or unreadable file is logged, and the history starts empty. The dashboard user needs write access to that directory.
+
 ### Browser polling
 
 The browser polls `/api/devices`, which returns the server's latest snapshot without waiting on any agent.
@@ -166,6 +180,8 @@ Each device in the API response carries three timestamps:
 - `collectedAt` is when the Python agent built the snapshot.
 - `checkedAt` is when the dashboard last finished a check.
 - `lastGoodAt` appears during an outage and is when the last successful check happened.
+
+Each device also carries `availability`, with `percent` (null until there is enough data) and `lastDownAt` (null if the device hasn't gone DOWN in the last 24 hours).
 
 Each agent subprocess has its own timeout, but a full collection has no overall deadline. On slow hardware the first collection can take longer than the 4-second request timeout.
 
@@ -283,7 +299,7 @@ systemctl --user enable --now mission-control-dashboard.service
 sudo loginctl enable-linger "$USER"
 ```
 
-The production dashboard listens on `0.0.0.0:8080`. Set `MISSION_CONTROL_DASHBOARD_PORT` to change the port. Set `MISSION_CONTROL_DASHBOARD_HOST` or `MISSION_CONTROL_HOST` to bind to one IP. Set `MISSION_CONTROL_DEVICES` to load a configuration from outside the application directory, and `MISSION_CONTROL_DIST` to serve a frontend build from another directory.
+The production dashboard listens on `0.0.0.0:8080`. Set `MISSION_CONTROL_DASHBOARD_PORT` to change the port. Set `MISSION_CONTROL_DASHBOARD_HOST` or `MISSION_CONTROL_HOST` to bind to one IP. Set `MISSION_CONTROL_DEVICES` to load a configuration from outside the application directory. The dashboard writes `uptime-history.json` next to that file. Set `MISSION_CONTROL_DIST` to serve a frontend build from another directory.
 
 The dashboard answers 403 unless the request's `Host` is a loopback, private, link-local or Tailscale IP, a single-label name such as `localhost` or a MagicDNS short name, or a name under `.ts.net`. This blocks DNS rebinding. To reach it through another DNS name, list that name in `MISSION_CONTROL_ALLOWED_HOSTS`, separated by commas.
 
@@ -392,7 +408,7 @@ Don't forward these ports on your router. Use Tailscale grants or ACLs to limit 
 - Bind both only to trusted networks, preferably a tailnet with access controls.
 - Never expose ports 4242, 4243, or 8080 to the public internet.
 - The token travels over plain HTTP. Use it alongside a trusted network such as a tailnet, not instead of one.
-- Keep real device configuration out of Git. The repository ignores both runtime JSON files.
+- Keep real device configuration out of Git. The repository ignores both runtime JSON files and the uptime history.
 - Don't put auth keys, API tokens, passwords, or reusable Tailscale credentials in device configuration.
 - Telemetry reveals host hardware, usage, service names, and container names. Treat it as private data.
 - Docker group membership gives broad control of the host. Use a dedicated, trusted service user when possible.
