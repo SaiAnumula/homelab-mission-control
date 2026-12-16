@@ -49,6 +49,8 @@ jobs:
               process.exit(1);
             }
           '
+      - name: Shellcheck the agent installer
+        run: shellcheck agent/install.sh
       - name: Install dependencies
         run: npm ci
       - name: Lint (warnings fail)
