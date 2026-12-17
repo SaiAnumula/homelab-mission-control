@@ -313,7 +313,7 @@ def uptime_summary(spans, now):
         length = max(0, min(end, now) - max(start, window_start))
         observed += length
         up_seconds += length if up else 0
-        if not up and previous_up:
+        if not up and previous_up and start >= window_start:
             last_down = start
         previous_up = up
     percent = math.floor(1000 * up_seconds / observed) / 10 if observed >= UPTIME_MIN_SECONDS else None

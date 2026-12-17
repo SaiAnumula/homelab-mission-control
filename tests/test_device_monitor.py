@@ -309,6 +309,7 @@ class UptimeHistoryTests(unittest.TestCase):
         now = DAY + dashboard.UPTIME_WINDOW_SECONDS
         spans = [[DAY - 1000, DAY + 100, False], [DAY + 100, now, True]]
         self.assertEqual(dashboard.uptime_summary(spans, now)["percent"], 99.8)
+        self.assertIsNone(dashboard.uptime_summary(spans, now)["lastDownAt"])
         self.assertEqual(dashboard.record_uptime(spans, now + 200, True), [[DAY + 100, now, True], [now + 200, now + 200, True]])
         self.assertIsNone(dashboard.uptime_summary([[DAY - 900, DAY - 1, False], [DAY, now, True]], now)["lastDownAt"])
         self.assertEqual(dashboard.uptime_summary([[DAY, DAY + 299, True]], DAY + 299),
