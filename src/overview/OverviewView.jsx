@@ -1,19 +1,9 @@
 import { Activity, CircleAlert, Clock3, Server } from 'lucide-react'
 import { DeviceMetrics } from './DeviceMetrics.jsx'
 import { Inventory } from './Inventory.jsx'
+import { Availability, Timestamp } from '../Availability.jsx'
 import { deviceStatus } from '../polling.js'
-import { clock, deviceNotice, formatUptime, icons, showLabel } from '../device.js'
-
-function Timestamp({ iso }) {
-  const time = Date.parse(iso)
-  return Number.isFinite(time) ? <time dateTime={iso} title={new Date(time).toLocaleString()}>{clock.format(time)}</time> : <>Waiting</>
-}
-
-function Availability({ availability }) {
-  if (!availability) return null
-  if (availability.percent == null) return <span>Not enough uptime data yet</span>
-  return <span>{availability.percent}% up, 24h{availability.lastDownAt && <> · Last down <Timestamp iso={availability.lastDownAt}/></>}</span>
-}
+import { deviceNotice, formatUptime, icons, showLabel } from '../device.js'
 
 function DeviceCard({ device, status, live, history }) {
   const Icon = icons[device.type] || Server
