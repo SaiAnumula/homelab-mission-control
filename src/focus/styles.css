@@ -137,8 +137,8 @@ tbody tr:hover { background: var(--inset) }
 .host-head span { gap: 5px }
 .system { gap: 16px; flex-wrap: wrap }
 .system:empty { display: none }
-.freshness { margin-left: auto; gap: 16px }
-.freshness span:first-child:not(:only-child) { font-weight: 600 }
+.freshness { margin-left: auto; gap: 4px 16px; flex-wrap: wrap }
+.freshness span:has(svg) { font-weight: 600 }
 article, .resources, .inventory, .stack, .processor { display: grid; gap: var(--gap); min-width: 0 }
 article { grid-template-columns: minmax(0, 1fr) }
 .panel { padding: var(--pad); overflow-wrap: anywhere }
