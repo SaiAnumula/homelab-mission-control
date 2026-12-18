@@ -321,8 +321,8 @@ class UptimeHistoryTests(unittest.TestCase):
     def test_scheduled_offline_hours_are_not_an_outage(self):
         clock, real = {"now": 0}, dashboard.datetime
         device = {**DEVICE, "offlineHours": "23:00-09:00"}
-        fetch = Mock(return_value={"online": True, "status": "up"})
-        monitor = dashboard.DeviceMonitor(fetch=fetch, health=Mock(return_value=False), now=lambda: clock["now"],
+        fetch, health = Mock(return_value={"online": True, "status": "up"}), Mock(return_value=False)
+        monitor = dashboard.DeviceMonitor(fetch=fetch, health=health, now=lambda: clock["now"],
                                           wall=lambda: DAY + clock["now"])
         monitor._pool = ManualPool()
         def run(until, hour):
@@ -333,10 +333,15 @@ class UptimeHistoryTests(unittest.TestCase):
                     monitor.run_due()
                     monitor._pool.finish()
                 return monitor.get([device])["devices"][0]["availability"]
-        run(400, 22)
-        fetch.side_effect = OSError("powered off")
-        self.assertEqual(run(800, 3), {"percent": 100.0, "lastDownAt": None})
-        self.assertIsNotNone(run(1200, 12)["lastDownAt"])
+        self.assertEqual(run(200, 22), {"percent": None, "lastDownAt": None})
+        # Inside the window, answering, telemetry-only failures and down all count neither way.
+        self.assertEqual(run(600, 3), {"percent": None, "lastDownAt": None})
+        fetch.return_value, health.return_value = {"online": False, "error": "telemetry unreachable"}, True
+        self.assertEqual(run(1000, 3), {"percent": None, "lastDownAt": None})
+        fetch.side_effect, health.return_value = OSError("powered off"), False
+        self.assertEqual(run(1400, 3), {"percent": None, "lastDownAt": None})
+        # The first check after the window starts a new span instead of bridging it.
+        self.assertEqual(run(1800, 12), {"percent": 32.7, "lastDownAt": "2027-01-15T08:23:25+00:00"})
 
     def test_monitor_records_down_time_and_reloads_it_after_a_restart(self):
         clock = {"now": 0}

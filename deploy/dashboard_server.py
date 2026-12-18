@@ -655,9 +655,12 @@ class DeviceMonitor:
                 device_id = entry["device"]["id"]
                 known = (down or entry["last_good"] is not None or entry["failed_since"] is None
                          or device_id in self._recorded)
-                # Scheduled downtime is unobserved time, not an outage.
-                if down and expected_offline(entry["device"].get("offlineHours"), datetime.now()):
+                # Offline hours are unobserved time, like a stopped dashboard: the
+                # first check after the window starts a new span.
+                hours = entry["device"].get("offlineHours")
+                if hours and expected_offline(hours, datetime.now()):
                     known = False
+                    self._recorded.discard(device_id)
                 # A check that outlived its device's removal or endpoint change must not revive its history.
                 if known and self._entries.get(device_id) is entry:
                     self._history[device_id] = record_uptime(self._history.get(device_id, []), self._wall(),
