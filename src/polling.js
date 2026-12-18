@@ -61,7 +61,16 @@ export function createPoller({ fetcher = fetch, onData, onError, onLoading, onSc
         // Defer transport execution so even synchronous throws release pending.
         await Promise.resolve()
         const response = await fetcher('/api/devices', { signal: controller.signal })
-        if (!response.ok) throw new Error('Telemetry service unavailable')
+        if (!response.ok) {
+          let message = 'Telemetry service unavailable'
+          try {
+            const body = await response.json()
+            if (typeof body?.error === 'string' && body.error.trim()) message = body.error
+          } catch (bodyError) {
+            if (bodyError?.name === 'AbortError') throw bodyError
+          }
+          throw new Error(message)
+        }
         const data = validateTelemetry(await response.json())
         const at = now()
         problemSince = new Map(data.devices.filter(hasProblem).map(device => [device.id, problemSince.get(device.id) ?? at]))
