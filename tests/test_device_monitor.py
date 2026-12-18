@@ -342,6 +342,10 @@ class UptimeHistoryTests(unittest.TestCase):
         self.assertEqual(run(1400, 3), {"percent": None, "lastDownAt": None})
         # The first check after the window starts a new span instead of bridging it.
         self.assertEqual(run(1800, 12), {"percent": 32.7, "lastDownAt": "2027-01-15T08:23:25+00:00"})
+        # A skipped check splits the span even when the next one comes within the 60-second gap cutoff.
+        run(1900, 12)
+        run(1925, 3)
+        self.assertEqual(run(1940, 12), {"percent": 28.3, "lastDownAt": "2027-01-15T08:23:25+00:00"})
 
     def test_monitor_records_down_time_and_reloads_it_after_a_restart(self):
         clock = {"now": 0}
