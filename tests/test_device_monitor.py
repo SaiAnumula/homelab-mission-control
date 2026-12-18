@@ -372,11 +372,14 @@ class UptimeHistoryTests(unittest.TestCase):
             self.assertEqual(availability["percent"], 88.1)
             self.assertEqual(availability["lastDownAt"], "2027-01-15T08:00:10+00:00")
             for corrupt in ("{broken", '{"devices": {"pc": [[1e15, 1e15, false]]}}', '{"devices": {"pc": [[1%s, 1, true]]}}' % ("0" * 400),
-                            '{"devices": ' + "[" * 100000 + "]" * 100000 + '}',
                             f'{{"devices": {{"pc": [[{DAY}, {DAY + 400}, true], [{DAY + 10}, {DAY + 20}, false]]}}}}'):
                 path.write_text(corrupt)
                 with self.subTest(corrupt=corrupt[:30]), self.assertLogs(dashboard.LOGGER, "WARNING"):
                     self.assertIsNone(monitor().get([DEVICE])["devices"][0]["availability"]["percent"])
+            # Deep nesting overflows the decoder only on a small enough stack, so raise it directly.
+            with patch.object(dashboard.json, "loads", side_effect=RecursionError("too deep")), \
+                    self.assertLogs(dashboard.LOGGER, "WARNING"):
+                self.assertIsNone(monitor().get([DEVICE])["devices"][0]["availability"]["percent"])
 
 
 class HealthTests(unittest.TestCase):
