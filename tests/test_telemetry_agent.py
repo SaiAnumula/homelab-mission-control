@@ -808,6 +808,27 @@ class ThermalAndGpuTests(unittest.TestCase):
         run.return_value = Completed("Tesla, Inc. GPU, [N/A], 512, [Not Supported]\n", 0)
         self.assertEqual(telemetry_agent.nvidia_smi(),
                          {"name": "Tesla, Inc. GPU", "load": None, "vram_used": 512 * 2**20, "vram_total": None})
+        run.return_value = Completed("NVIDIA GPU, 15, [N/A], 8192\n", 0)
+        self.assertEqual(telemetry_agent.nvidia_smi(),
+                         {"name": "NVIDIA GPU", "load": 15, "vram_used": None, "vram_total": 8192 * 2**20})
+        with patch.object(telemetry_agent.Path, "glob", return_value=[]):
+            with patch.multiple(telemetry_agent, memory=lambda: (16 * 2**30, 30), storage_details=lambda: [],
+                                cpu_details=lambda: ("CPU", "4C / 8T"), io_rates=lambda: ("0 B/s",) * 4,
+                                cpu_usage=lambda: 10, system_temperature=lambda: 40, docker_installed=lambda: False,
+                                monitored_services=lambda: [], btrfs_device_stats=lambda: None,
+                                read=lambda *_a, **_kw: "100 0", os_name=lambda: "Linux"):
+                payload = telemetry_agent.stats()
+            self.assertEqual(payload["specs"]["gpu"], "NVIDIA GPU")
+            self.assertIsNone(payload["specs"]["vram"])
+            self.assertEqual(payload["usage"]["gpu"], 15)
+            self.assertIsNone(payload["usage"]["gpu_vram"])
+            sample = {"at": 1.0, "cpu": {"cpu": (100, 50)}, "processes": {}, "net": (0, 0), "disk": (0, 0)}
+            sample2 = {"at": 2.0, "cpu": {"cpu": (200, 100)}, "processes": {}, "net": (0, 0), "disk": (0, 0)}
+            with patch.multiple(telemetry_agent, meminfo=lambda: {"MemTotal": 1024, "MemAvailable": 512},
+                                system_temperature=lambda: 40, load_average=lambda: [0.1, 0.1, 0.1]):
+                live = telemetry_agent.live_payload(sample, sample2)
+            self.assertEqual(live["gpu"], 15)
+            self.assertIsNone(live["gpu_vram"])
         for result in (Completed("", 0), Completed("GPU, 1, 2, 3\n", 9), Completed("garbage\n", 0)):
             with self.subTest(result=result):
                 run.return_value = result

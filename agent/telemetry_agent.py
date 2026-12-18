@@ -1099,7 +1099,7 @@ def live_payload(previous, current):
         "memory_total": memory_total or None,
         "swap": round(100 * (swap_total - mem.get("SwapFree", 0)) / swap_total) if swap_total else None,
         "gpu": gpu_load,
-        "gpu_vram": round(100 * vram_used / vram_total) if vram_total else None,
+        "gpu_vram": round(100 * vram_used / vram_total) if vram_used is not None and vram_total else None,
         "temperature": system_temperature(),
         "net_rx": rate("net", 0),
         "net_tx": rate("net", 1),
@@ -1157,8 +1157,8 @@ def stats():
     primary_drive = next((drive for drive in drives if drive["primary"]), drives[0] if drives else None)
     cpu_model, cores = cpu_details()
     gpu_model, gpu_load, vram_used, vram_total = gpu_details()
-    vram_label = f"{vram_used / 1073741824:.1f} / {vram_total / 1073741824:.0f} GB" if vram_total else None
-    vram_pct = round(100 * vram_used / vram_total) if vram_total else None
+    vram_label = f"{vram_used / 1073741824:.1f} / {vram_total / 1073741824:.0f} GB" if vram_used is not None and vram_total else None
+    vram_pct = round(100 * vram_used / vram_total) if vram_used is not None and vram_total else None
     net_rx, net_tx, disk_r, disk_w = io_rates()
     # A failing Docker collector must be visible, not read as zero containers.
     containers = []
