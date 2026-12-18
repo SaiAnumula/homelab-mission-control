@@ -563,7 +563,7 @@ class DeviceMonitor:
         except FileNotFoundError:
             LOGGER.warning("No uptime history at %s; starting fresh", self._history_path)
             history = {}
-        except (OSError, UnicodeError, ValueError, OverflowError) as error:
+        except (OSError, UnicodeError, ValueError, OverflowError, RecursionError) as error:
             LOGGER.warning("Unreadable uptime history at %s (%s); starting fresh", self._history_path, error)
             history = {}
         with self._lock:
