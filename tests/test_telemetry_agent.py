@@ -5,6 +5,7 @@ import http.client
 import io
 import json
 import os
+import socket
 import subprocess
 import tempfile
 import time
@@ -981,6 +982,16 @@ class AgentHandlerRoutingTests(unittest.TestCase):
         handler.do_GET()
         handler.send_response.assert_called_once_with(200)
         self.assertEqual(json.loads(handler.wfile.getvalue()), {"ok": True})
+
+
+class ServerClassTests(unittest.TestCase):
+    def test_ipv6_literals_bind_ipv6_and_everything_else_keeps_ipv4(self):
+        for host in ("::1", "::", "fd7a:115c:a1e0::1"):
+            with self.subTest(host=host):
+                self.assertEqual(telemetry_agent.server_class(host).address_family, socket.AF_INET6)
+        for host in ("0.0.0.0", "127.0.0.1", "100.64.0.1", "localhost", "node.example.ts.net"):
+            with self.subTest(host=host):
+                self.assertIs(telemetry_agent.server_class(host), telemetry_agent.ThreadingHTTPServer)
 
 
 if __name__ == "__main__":
