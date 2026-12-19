@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity, LayoutGrid, Minus, Monitor, Moon, PanelTop, RefreshCw, Settings, Sun, Terminal } from 'lucide-react'
+import { Activity, CircleAlert, LayoutGrid, Minus, Monitor, Moon, PanelTop, RefreshCw, Settings, Sun, Terminal } from 'lucide-react'
 import './chrome.css'
+import './alerts.css'
 import overviewStyles from './overview/styles.css?inline'
 import focusStyles from './focus/styles.css?inline'
 import { OverviewView } from './overview/OverviewView.jsx'
@@ -10,6 +11,7 @@ import { createPoller, deviceStatus } from './polling.js'
 import { appendHistory, createLivePoller } from './live.js'
 import { STORAGE_KEY, applyTheme, readPreference, savePreference } from './theme.js'
 import { readLook, readView, saveLook, saveView } from './view.js'
+import { headerIncidents } from './incidents.js'
 
 // The two layouts reuse class names such as .core, .panel and .plot with different rules,
 // so only the active layout's stylesheet is in the document. chrome.css holds the shared
@@ -117,9 +119,36 @@ function Toggle({ label, options, value, onChange }) {
   </div>
 }
 
+/**
+ * Down and stale hosts, each a button that takes the user to that host.
+ *
+ * @param {{ incidents: ReturnType<typeof headerIncidents>, onReveal: (id: string) => void }} props
+ */
+function Incidents({ incidents, onReveal }) {
+  const { hosts } = incidents
+  if (incidents.telemetryFailed) {
+    return <div className="mc-incidents mc-incidents-global" role="status">
+      <CircleAlert size={14} aria-hidden="true"/>
+      <span>Telemetry unavailable. Host incidents return when it reconnects.</span>
+    </div>
+  }
+  if (!hosts.length) return null
+  return <nav className="mc-incidents" aria-label="Host incidents">
+    <span className="mc-incidents-label">{hosts.length} {hosts.length === 1 ? 'HOST NEEDS' : 'HOSTS NEED'} ATTENTION</span>
+    <ul>
+      {hosts.map(host => <li key={host.id}>
+        <button type="button" className={`mc-incident mc-incident-${host.status}`} onClick={() => onReveal(host.id)}
+          aria-label={`${host.name}, ${host.status}. Show host`} title={`Show ${host.name}`}>
+          <i aria-hidden="true"/><span>{host.name}</span><b>{host.status.toUpperCase()}</b>
+        </button>
+      </li>)}
+    </ul>
+  </nav>
+}
+
 function App() {
   const [themeMode, chooseTheme] = useTheme()
-  const [data, setData] = useState(/** @type {{ devices: Array<{id: string, online: boolean, checkedAt?: string}>, updatedAt?: string }} */ ({ devices: [] }))
+  const [data, setData] = useState(/** @type {{ devices: Array<{id: string, name: string, online: boolean, checkedAt?: string}>, updatedAt?: string }} */ ({ devices: [] }))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [pollDelay, setPollDelay] = useState(10000)
@@ -165,9 +194,12 @@ function App() {
     sheet.textContent = views[view].styles
     return () => sheet.remove()
   }, [view])
+  // A request, not a selection: each click is a new object so the same host can be revealed twice.
+  const [reveal, setReveal] = useState(/** @type {{ id: string } | null} */ (null))
   const changeView = (/** @type {import('./view.js').ViewMode} */ next) => {
     saveView(getStorage(), next)
     setView(next)
+    setReveal(null)
   }
   const [look, setLook] = useState(() => readLook(getStorage()))
   useLayoutEffect(() => {
@@ -183,6 +215,7 @@ function App() {
   const count = statuses.length
   const online = statuses.filter(status => status === 'up').length
   const healthy = statuses.filter(status => status === 'up' || status === 'offline').length
+  const incidents = headerIncidents(data.devices, statuses, stale)
   const recovery = stale || statuses.some(status => status === 'stale' || status === 'down')
   const updated = Date.parse(data.updatedAt ?? '')
   const summary = stale ? 'TELEMETRY STALE' : loading && !count ? 'CONNECTING' : !count ? 'NO NODES'
@@ -213,12 +246,13 @@ function App() {
           </SettingsMenu>
         </div>
       </div>
+      <Incidents incidents={incidents} onReveal={id => setReveal({ id })}/>
     </header>
     <div className="mc-rule">
       <span>{stale ? 'STALE TELEMETRY' : 'TELEMETRY'}</span><i/>
       <span>{recovery && 'RECOVERY · '}{pollDelay / 1000}S{Object.values(live).some(Boolean) && ' · LIVE 1S'}</span>
     </div>
-    <View data={data} loading={loading} error={error} live={live} history={history} />
+    <View data={data} loading={loading} error={error} live={live} history={history} reveal={reveal} />
   </main>
 }
 

@@ -1,0 +1,80 @@
+/* Header incidents: down and stale hosts as buttons, and the dashboard-wide telemetry failure.
+   Shared by both layouts, so only mc- class names and --mc- variables are used. */
+
+.mc-incidents {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--mc-border-subtle);
+  font-size: 11px;
+}
+.mc-incidents ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.mc-incidents-label { color: var(--mc-dim); font-size: 10px; letter-spacing: .13em; }
+.mc-incidents-global { color: var(--mc-amber); }
+.mc-incidents-global span { color: var(--mc-muted); }
+
+.mc-incident {
+  --mc-state: var(--mc-red);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  max-width: 100%;
+  padding: 0 10px;
+  font: inherit;
+  color: var(--mc-text);
+  white-space: nowrap;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--mc-state) 8%, var(--mc-surface));
+  border: 1px solid color-mix(in srgb, var(--mc-state) 55%, var(--mc-border));
+  border-radius: 4px;
+  transition: transform 220ms cubic-bezier(.34, 1.56, .64, 1), background-color 120ms;
+}
+.mc-incident-stale { --mc-state: var(--mc-amber); }
+.mc-incident:hover { background: color-mix(in srgb, var(--mc-state) 16%, var(--mc-surface)); }
+.mc-incident:active { transform: scale(.96); transition-duration: 80ms; }
+.mc-incident:focus-visible { outline: 2px solid var(--mc-cyan); outline-offset: 2px; }
+.mc-incident i { flex: none; width: 6px; height: 6px; background: var(--mc-state); }
+.mc-incident span { overflow: hidden; text-overflow: ellipsis; }
+.mc-incident b { font-size: 10px; font-weight: 500; letter-spacing: .13em; color: var(--mc-state); }
+
+:root[data-look="clean"] .mc-incidents-label { letter-spacing: .06em; font-weight: 500; }
+:root[data-look="clean"] .mc-incident { border-radius: 6px; font-size: 12px; }
+:root[data-look="clean"] .mc-incident i { border-radius: 50%; }
+:root[data-look="clean"] .mc-incident b { letter-spacing: .06em; font-weight: 600; }
+
+/* The mark left on a card or host tab after an incident button moves focus to it. */
+.mc-revealed { scroll-margin: 12px; }
+.mc-revealed::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 2px solid var(--mc-cyan);
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  animation: mc-reveal 1200ms ease-out;
+}
+@keyframes mc-reveal {
+  0%, 40% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@media (max-width: 760px) {
+  .mc-incidents-label { flex-basis: 100%; }
+  .mc-incidents ul { width: 100%; }
+  .mc-incident { flex: 1 1 auto; justify-content: flex-start; }
+  .mc-incident b { margin-left: auto; }
+}
+
+@media (pointer: coarse) {
+  .mc-incident { height: 40px; }
+}
+
+/* chrome.css stops all animation here, so the mark stays static until focus moves on. */
+@media (prefers-reduced-motion: reduce) {
+  .mc-revealed::after { opacity: 1; }
+}
