@@ -93,6 +93,7 @@ tbody tr:hover { background: var(--inset) }
   position: relative;
 }
 .tile:not(.up) { border-color: color-mix(in srgb, var(--state) 70%, var(--rule)) }
+.tile:not(.up)::before { background: var(--state) }
 .tile:hover { background: var(--inset) }
 .tile[aria-selected="true"] {
   border-color: var(--mc-cyan);
