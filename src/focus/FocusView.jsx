@@ -5,6 +5,7 @@ import { clock, deviceNotice, formatUptime, icons, showLabel } from '../device.j
 import { alertCount, hostShortcut, selectedIndex } from './focus.js'
 import { Metrics, Trace, reading } from './metrics.jsx'
 import { Inventory } from './inventory.jsx'
+import { revealElement } from '../reveal.js'
 
 const metrics = { cpu: 'CPU', memory: 'Mem', gpu: 'GPU', temperature: 'Temp' }
 const checkedTime = date => Number.isFinite(Date.parse(date)) ? clock.format(new Date(date)) : 'Waiting'
@@ -115,13 +116,22 @@ function Host({ host, index }) {
   </article>
 }
 
-export function FocusView({ data, loading, error, live, history }) {
+export function FocusView({ data, loading, error, live, history, reveal }) {
   const [hash, setHash] = useState(globalThis.location.hash)
   useEffect(() => {
     const change = () => setHash(globalThis.location.hash)
     globalThis.addEventListener('hashchange', change)
     return () => globalThis.removeEventListener('hashchange', change)
   }, [])
+  useEffect(() => {
+    if (!reveal) return
+    const target = data.devices.findIndex(device => device.id === reveal.id)
+    if (target < 0) return
+    globalThis.location.hash = encodeURIComponent(reveal.id)
+    const tab = document.getElementById(`host-tab-${target}`)
+    if (tab) revealElement(tab, 'nearest')
+    // Only a new request moves focus; telemetry polls must not.
+  }, [reveal])
   const index = selectedIndex(data.devices, hash)
   const hosts = data.devices.map(device => hostData(device, Boolean(error), live[device.id], history[device.id]))
   return <>

@@ -1,8 +1,11 @@
+import { useEffect } from 'react'
 import { Activity, CircleAlert, Clock3, Server } from 'lucide-react'
 import { DeviceMetrics } from './DeviceMetrics.jsx'
 import { Inventory } from './Inventory.jsx'
 import { deviceStatus } from '../polling.js'
 import { clock, deviceNotice, formatUptime, icons, showLabel } from '../device.js'
+import { cardId } from '../incidents.js'
+import { revealElement } from '../reveal.js'
 
 function Timestamp({ iso }) {
   const time = Date.parse(iso)
@@ -20,7 +23,7 @@ function DeviceCard({ device, status, live, history }) {
   const outdated = ['stale', 'down', 'offline'].includes(status)
   const fresh = status === 'down' || status === 'offline' ? null : live
   const notice = deviceNotice(device, status, 'Waiting for telemetry')
-  return <article className="device-card" data-accent={device.accent} aria-label={device.name}>
+  return <article className="device-card" id={cardId(device.id)} tabIndex={-1} data-accent={device.accent} aria-label={device.name}>
     <div className="card-head">
       <div className="device-icon"><Icon size={22} /></div>
       <div className="identity">
@@ -49,7 +52,11 @@ function DeviceCard({ device, status, live, history }) {
   </article>
 }
 
-export function OverviewView({ data, loading, error, live, history }) {
+export function OverviewView({ data, loading, error, live, history, reveal }) {
+  useEffect(() => {
+    const card = reveal && document.getElementById(cardId(reveal.id))
+    if (card) revealElement(card, 'start')
+  }, [reveal])
   const statuses = data.devices.map(device => deviceStatus(device, Boolean(error)))
   const count = statuses.length
   return <>
