@@ -12,6 +12,7 @@ import { appendHistory, createLivePoller, restoreHistory, serializeHistory } fro
 import { STORAGE_KEY, applyTheme, readPreference, savePreference } from './theme.js'
 import { readLook, readView, saveLook, saveView } from './view.js'
 import { headerIncidents } from './incidents.js'
+import { THRESHOLD_METRICS, ThresholdsContext, readThresholds, saveThresholds, thresholdError } from './thresholds.js'
 
 // The two layouts reuse class names such as .core, .panel and .plot with different rules,
 // so only the active layout's stylesheet is in the document. chrome.css holds the shared
@@ -156,6 +157,54 @@ function Incidents({ incidents, onReveal }) {
   </nav>
 }
 
+/** @param {string} text */
+const parse = text => text.trim() === '' ? NaN : Number(text)
+
+/**
+ * Edits stay as text so a half-typed value is kept; only valid pairs reach onChange.
+ *
+ * @param {{ value: import('./thresholds.js').Thresholds, onChange: (key: import('./thresholds.js').ThresholdMetric, pair: import('./thresholds.js').Threshold) => void }} props
+ */
+function ThresholdEditor({ value, onChange }) {
+  const keys = /** @type {import('./thresholds.js').ThresholdMetric[]} */ (Object.keys(THRESHOLD_METRICS))
+  const [draft, setDraft] = useState(() => Object.fromEntries(keys.map(key =>
+    [key, { warn: String(value[key].warn), danger: String(value[key].danger) }])))
+  const beforeEdit = useRef(value)
+  const errors = keys.map(key => ({
+    key, error: thresholdError(key, parse(draft[key].warn), parse(draft[key].danger)),
+  })).filter(item => item.error)
+  const edit = (/** @type {import('./thresholds.js').ThresholdMetric} */ key, /** @type {'warn' | 'danger'} */ field, /** @type {string} */ text) => {
+    const pair = { ...draft[key], [field]: text }
+    setDraft({ ...draft, [key]: pair })
+    const warn = parse(pair.warn), danger = parse(pair.danger)
+    // A valid first digit can become an invalid pair as the user keeps typing.
+    const next = thresholdError(key, warn, danger) ? beforeEdit.current[key] : { warn, danger }
+    if (next !== value[key]) onChange(key, next)
+  }
+  return <div className="mc-panel-row">
+    <span id="mc-thresholds-label" aria-hidden="true">THRESHOLDS</span>
+    <div className="mc-thresholds" role="group" aria-labelledby="mc-thresholds-label">
+      <span/><span aria-hidden="true">ORANGE ABOVE</span><span aria-hidden="true">RED ABOVE</span>
+      {keys.map(key => {
+        const { label, unit, max } = THRESHOLD_METRICS[key]
+        const invalid = errors.some(item => item.key === key)
+        return [
+          <span key={key}>{label} {unit}</span>,
+          ...(/** @type {const} */ (['warn', 'danger'])).map(field =>
+            <input key={`${key}-${field}`} type="number" inputMode="decimal" min={0} max={max} step="any" value={draft[key][field]}
+              aria-label={`${label} ${field === 'warn' ? 'orange' : 'red'} above, ${unit}`} aria-invalid={invalid}
+              aria-describedby={invalid ? 'mc-thresholds-error' : undefined}
+              onFocus={() => { beforeEdit.current = value }}
+              onChange={event => edit(key, field, event.currentTarget.value)}/>),
+        ]
+      })}
+    </div>
+    <p id="mc-thresholds-error" className="mc-thresholds-error" aria-live="polite">
+      {errors.map(({ key, error }) => `${THRESHOLD_METRICS[key].label}: ${error}`).join('. ')}
+    </p>
+  </div>
+}
+
 function App() {
   const [themeMode, chooseTheme] = useTheme()
   const [data, setData] = useState(/** @type {{ devices: Array<{id: string, name: string, online: boolean, checkedAt?: string}>, updatedAt?: string }} */ ({ devices: [] }))
@@ -239,6 +288,12 @@ function App() {
     saveLook(getStorage(), next)
     setLook(next)
   }
+  const [thresholds, setThresholds] = useState(() => readThresholds(getStorage()))
+  /** @type {import('react').ComponentProps<typeof ThresholdEditor>['onChange']} */
+  const changeThresholds = (key, pair) => {
+    saveThresholds(getStorage(), key, pair)
+    setThresholds(previous => ({ ...previous, [key]: pair }))
+  }
   const { View } = views[view]
   const stale = Boolean(error)
   const statuses = data.devices.map(device => deviceStatus(device, stale))
@@ -273,6 +328,7 @@ function App() {
             <div className="mc-panel-row"><span aria-hidden="true">LAYOUT</span><Toggle label="Layout" options={views} value={view} onChange={changeView} /></div>
             <div className="mc-panel-row"><span aria-hidden="true">STYLE</span><Toggle label="Style" options={looks} value={look} onChange={changeLook} /></div>
             <div className="mc-panel-row"><span aria-hidden="true">THEME</span><Toggle label="Theme" options={themes} value={themeMode} onChange={chooseTheme} /></div>
+            <ThresholdEditor value={thresholds} onChange={changeThresholds} />
           </SettingsMenu>
         </div>
       </div>
@@ -282,7 +338,9 @@ function App() {
       <span>{stale ? 'STALE TELEMETRY' : 'TELEMETRY'}</span><i/>
       <span>{recovery && 'RECOVERY · '}{pollDelay / 1000}S{Object.values(live).some(Boolean) && ' · LIVE 1S'}</span>
     </div>
-    <View data={data} loading={loading} error={error} live={live} history={history} reveal={reveal} />
+    <ThresholdsContext value={thresholds}>
+      <View data={data} loading={loading} error={error} live={live} history={history} reveal={reveal} />
+    </ThresholdsContext>
   </main>
 }
 
