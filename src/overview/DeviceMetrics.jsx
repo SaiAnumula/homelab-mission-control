@@ -1,36 +1,7 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { Activity, ArrowDown, ArrowUp, ChevronDown, Cpu, HardDrive, ListOrdered } from 'lucide-react'
-import { formatBytes, formatRate } from '../live.js'
-
-function Trace({ values, max, secondary = false }) {
-  const id = useId()
-  // Use sample indices for x. A missing observation must break both the line and its fill.
-  const end = Math.max(1, values.length - 1)
-  let line = '', area = '', start = 0, previous = null
-  values.forEach((value, x) => {
-    if (!Number.isFinite(value)) {
-      previous = null
-      return
-    }
-    const y = 100 - Math.round(Math.min(1, Math.max(0, value / max)) * 1000) / 10
-    if (previous === null) start = x
-    const segment = previous === null ? `M${x} ${y}` : `C${x - 0.5} ${previous} ${x - 0.5} ${y} ${x} ${y}`
-    line += segment
-    area += segment
-    if (!Number.isFinite(values[x + 1])) area += `V100H${start}Z`
-    previous = y
-  })
-  return <svg className={secondary ? 'trace secondary' : 'trace'} viewBox={`0 0 ${end} 100`} preserveAspectRatio="none" aria-hidden="true">
-    <defs>
-      <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-        <stop stopColor="currentColor" stopOpacity=".32"/>
-        <stop offset="1" stopColor="currentColor" stopOpacity=".03"/>
-      </linearGradient>
-    </defs>
-    <path d={area} fill={`url(#${id})`}/>
-    <path d={line} fill="none" vectorEffect="non-scaling-stroke" stroke="currentColor" strokeLinecap="round"/>
-  </svg>
-}
+import { formatBytes, formatRate, HISTORY_LENGTH } from '../live.js'
+import { Trace } from '../Trace.jsx'
 
 const metrics = [
   { key: 'cpu', label: 'CPU', title: 'CPU load' },
@@ -51,8 +22,7 @@ function History({ metric, history, core, open, setOpen }) {
   const max = network ? Math.max(1, peak, sentPeak)
     : Math.max(20, Math.ceil(peak / 20) * 20)
   const axis = value => network ? formatRate(value) : `${value}${unit}`
-  const end = values.length - 1
-  const last = values[end]
+  const end = Math.min(values.length, HISTORY_LENGTH - 1) - 1
   const description = network ? `peak receive ${axis(peak)}, peak send ${axis(sentPeak)}` : `peak ${axis(peak)}`
   return <details className="history" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="section-title">
@@ -64,9 +34,8 @@ function History({ metric, history, core, open, setOpen }) {
     <div className="graph" role="img" aria-label={`${label} history, ${values.length} samples, ${description}`}>
       <div className="scale"><span>{axis(max)}</span><span>{axis(max / 2)}</span><span>0</span></div>
       <div className="plot">
-        <Trace values={values} max={max}/>
-        {Number.isFinite(last) && <i className="latest" style={{ bottom: `${last / max * 100}%` }}/>}
-        {network && <Trace values={history.net_tx} max={max} secondary/>}
+        <Trace key={core ?? key} values={values} times={history.times} max={max} overview latest/>
+        {network && <Trace values={history.net_tx} times={history.times} max={max} overview secondary/>}
       </div>
       <div className="timeline">
         {end < 4 ? <span>Collecting samples…</span> : [1, .75, .5, .25].map(fraction => {
@@ -137,9 +106,9 @@ export function DeviceMetrics({ snapshot, live, history }) {
         const value = reading(key)
         const network = key === 'net_rx'
         const enabled = available(metric)
-        const values = enabled ? history[key].slice(-30) : []
-        const tx = enabled && network ? history.net_tx.slice(-30) : []
-        const max = Math.max(network ? 1 : 20, ...values.filter(Number.isFinite), ...tx.filter(Number.isFinite))
+        const values = enabled ? history[key].slice(-31) : []
+        const tx = enabled && network ? history.net_tx.slice(-31) : []
+        const max = Math.max(network ? 1 : 20, ...values.slice(-30).filter(Number.isFinite), ...tx.slice(-30).filter(Number.isFinite))
         return <button type="button" className="kpi" disabled={!enabled} key={key} onClick={() => { selectCore(null); select(metric); setHistoryOpen(true) }}
           title={enabled ? `Show ${title.toLowerCase()} history` : title}
           aria-pressed={core == null && current === metric}>
@@ -152,8 +121,8 @@ export function DeviceMetrics({ snapshot, live, history }) {
           </b>}
           {!live && !network && Number.isFinite(value) && <progress aria-label={title} max="100" value={value}/>}
           {current && <span className="spark">
-            {enabled && <Trace values={values} max={max}/>}
-            {tx.length > 0 && <Trace values={tx} max={max} secondary/>}
+            {enabled && <Trace values={values} times={history.times} max={max} limit={30} overview/>}
+            {tx.length > 0 && <Trace values={tx} times={history.times} max={max} limit={30} overview secondary/>}
           </span>}
         </button>
       })}
