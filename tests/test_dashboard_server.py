@@ -294,3 +294,13 @@ class LiveTelemetryTests(unittest.TestCase):
         clock.return_value = 105.5
         self.assertIsNone(monitor.get(devices)["devices"]["flaky"])
         self.assertNotIn("old", [entry["device"]["id"] for _, entry in jobs], "Unsupported agents wait a minute")
+
+
+class ServerClassTests(unittest.TestCase):
+    def test_ipv6_literals_bind_ipv6_and_everything_else_keeps_ipv4(self):
+        for host in ("::1", "::", "fd7a:115c:a1e0::1"):
+            with self.subTest(host=host):
+                self.assertEqual(dashboard_server.server_class(host).address_family, socket.AF_INET6)
+        for host in ("0.0.0.0", "127.0.0.1", "100.64.0.1", "localhost", "node.example.ts.net"):
+            with self.subTest(host=host):
+                self.assertIs(dashboard_server.server_class(host), dashboard_server.ThreadingHTTPServer)

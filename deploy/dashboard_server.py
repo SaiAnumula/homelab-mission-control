@@ -927,6 +927,18 @@ class Handler(SimpleHTTPRequestHandler):
         super().log_message(format, *args)
 
 
+class IPv6ThreadingHTTPServer(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
+def server_class(host):
+    """ThreadingHTTPServer binds IPv4 only, so an IPv6 literal needs an AF_INET6 server."""
+    try:
+        return IPv6ThreadingHTTPServer if ipaddress.ip_address(host).version == 6 else ThreadingHTTPServer
+    except ValueError:
+        return ThreadingHTTPServer
+
+
 if __name__ == "__main__":
     host = os.environ.get("MISSION_CONTROL_DASHBOARD_HOST", os.environ.get("MISSION_CONTROL_HOST", "0.0.0.0")).strip() or "0.0.0.0"
     port = int(os.environ.get("MISSION_CONTROL_DASHBOARD_PORT", "8080"))
@@ -935,7 +947,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     DEVICE_MONITOR.start()
     try:
-        with ThreadingHTTPServer((host, port), Handler) as server:
+        with server_class(host)((host, port), Handler) as server:
             server.serve_forever()
     finally:
         DEVICE_MONITOR.close()
