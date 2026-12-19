@@ -1,9 +1,13 @@
 import { useId, useState } from 'react'
 import { HISTORY_LENGTH, LIVE_INTERVAL_MS } from './live.js'
 
+const TRACE_LIMIT = HISTORY_LENGTH - 1
+const SCROLL_DURATION = 3 * LIVE_INTERVAL_MS
+export const TRACE_SPAN_SECONDS = (TRACE_LIMIT - 1) * LIVE_INTERVAL_MS / 1000
+
 /** @param {{ values?: Array<number | null>, times?: number[], max?: number, label?: string, large?: boolean, secondary?: boolean, overview?: boolean, latest?: boolean, limit?: number }} props */
 export function Trace({ values = [], times, max = 100, label, large = false, secondary = false,
-  overview = false, latest = false, limit = HISTORY_LENGTH - 1 }) {
+  overview = false, latest = false, limit = TRACE_LIMIT }) {
   const id = useId()
   const [scale, setScale] = useState({ max, from: 1, revision: 0 })
   if (scale.max !== max) {
@@ -12,40 +16,54 @@ export function Trace({ values = [], times, max = 100, label, large = false, sec
   }
   const scaleClass = scale.from !== 1 ? 'mc-trace-scale' : undefined
   const scaleStyle = /** @type {import('react').CSSProperties} */ ({ '--mc-trace-scale-start': scale.from })
-  const end = Math.max(1, Math.min(limit, values.length) - 1)
-  const hasPrevious = values.length > limit
-  const tick = times?.at(-1)
+  const span = (limit - 1) * LIVE_INTERVAL_MS
+  const velocity = 1000 / span
+  const tick = times?.at(-1) ?? 0
   const previousTick = times?.at(-2)
-  const scroll = values.length > 1 && tick != null && previousTick != null
-    && tick - previousTick <= 3 * LIVE_INTERVAL_MS
+  const scroll = values.length > 1 && previousTick != null && tick > previousTick
+    && tick - previousTick <= SCROLL_DURATION
+  const sampleTimes = times?.slice(-values.length) ?? []
   const last = values.at(-1)
-  const previous = values.at(-2)
-  const connected = previous != null && Number.isFinite(previous)
-  const dotMotion = scroll ? connected ? ' tracking' : ' arriving' : ''
   const height = value => 1000 * (1 - Math.max(0, Math.min(1, value / max)))
-  let line = '', area = '', start = 0, previousY = null
+  const delayStart = tick - LIVE_INTERVAL_MS
+  const before = latest ? sampleTimes.findIndex(time => time > delayStart) - 1 : -1
+  const first = Math.max(0, sampleTimes.findIndex(time => time >= delayStart - span) - 1)
+  const beforeValue = values[before]
+  const afterValue = values[before + 1]
+  let dotStart = null
+  if (before >= 0 && beforeValue != null && Number.isFinite(beforeValue)) {
+    if (sampleTimes[before] === delayStart) dotStart = height(beforeValue)
+    else if (afterValue != null && Number.isFinite(afterValue)) {
+      const portion = (delayStart - sampleTimes[before]) / (sampleTimes[before + 1] - sampleTimes[before])
+      dotStart = height(beforeValue) + portion * (height(afterValue) - height(beforeValue))
+    }
+  }
+  const dotMotion = scroll ? dotStart == null ? ' arriving' : ' tracking' : ''
+  let line = '', area = '', start = 0, previousY = null, previousX = 0
 
-  values.slice(-limit - 1).forEach((value, index, samples) => {
+  for (let index = first; index < values.length; index++) {
+    const value = values[index]
     if (value == null || !Number.isFinite(value)) {
       previousY = null
-      return
+      continue
     }
-    const slot = index - Number(hasPrevious) + Number(values.length === 1)
-    const x = 1000 * (slot / end)
-    const controlX = x - 500 / end
+    const time = sampleTimes[index] ?? (tick - (values.length - 1 - index) * LIVE_INTERVAL_MS)
+    const x = 1000 - (tick - time) * velocity
+    const controlX = (previousX + x) / 2
     const y = height(value)
     if (previousY === null) start = x
-    // The last segment is straight so its crossing of the right edge tracks the dot.
+    // Segments crossed by the dot stay straight during the glide.
     const segment = previousY === null ? `M${x} ${y}`
-      : overview && (!latest || slot !== end) ? `C${controlX} ${previousY} ${controlX} ${y} ${x} ${y}` : `L${x} ${y}`
+      : overview && (!latest || time <= delayStart) ? `C${controlX} ${previousY} ${controlX} ${y} ${x} ${y}` : `L${x} ${y}`
     area += segment
     line += segment
-    if (!Number.isFinite(samples[index + 1])) {
+    if (!Number.isFinite(values[index + 1])) {
       area += `V1000H${start}Z`
       if (x === start) line += 'h0'
     }
+    previousX = x
     previousY = y
-  })
+  }
 
   if (!line) return null
   const a11y = label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true }
@@ -60,7 +78,11 @@ export function Trace({ values = [], times, max = 100, label, large = false, sec
     <g key={scale.revision} className={scaleClass} style={scaleStyle}>
       <g clipPath={`url(#${id}-clip)`}>
         <g key={tick} className={scroll ? 'mc-trace-scroll' : undefined}
-          style={/** @type {import('react').CSSProperties} */ ({ '--mc-trace-step': `${100 / end}%`, '--mc-trace-interval': `${LIVE_INTERVAL_MS}ms` })}>
+          style={/** @type {import('react').CSSProperties} */ ({
+            '--mc-trace-scroll-start': `${LIVE_INTERVAL_MS * velocity}px`,
+            '--mc-trace-scroll-end': `${(LIVE_INTERVAL_MS - SCROLL_DURATION) * velocity}px`,
+            '--mc-trace-scroll-duration': `${SCROLL_DURATION}ms`,
+          })}>
           <path d={area} fill={`url(#${id})`} />
           <path d={line} fill="none" stroke="currentColor" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         </g>
@@ -68,7 +90,7 @@ export function Trace({ values = [], times, max = 100, label, large = false, sec
       {latest && last != null && Number.isFinite(last) && <path key={tick} className={`mc-trace-dot${dotMotion}`}
         d={`M1000 ${height(last)}h0`} stroke="currentColor" vectorEffect="non-scaling-stroke"
         style={/** @type {import('react').CSSProperties} */ ({
-          '--mc-trace-dot-start': `${(height(previous ?? last) - height(last)) / 10}%`,
+          '--mc-trace-dot-start': `${(dotStart ?? height(last)) - height(last)}px`,
           '--mc-trace-interval': `${LIVE_INTERVAL_MS}ms`,
         })} />}
     </g>

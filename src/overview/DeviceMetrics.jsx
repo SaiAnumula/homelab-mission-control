@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Activity, ArrowDown, ArrowUp, ChevronDown, Cpu, HardDrive, ListOrdered } from 'lucide-react'
-import { formatBytes, formatRate, HISTORY_LENGTH } from '../live.js'
-import { Trace } from '../Trace.jsx'
+import { formatBytes, formatRate } from '../live.js'
+import { Trace, TRACE_SPAN_SECONDS } from '../Trace.jsx'
 
 const metrics = [
   { key: 'cpu', label: 'CPU', title: 'CPU load' },
@@ -22,7 +22,6 @@ function History({ metric, history, core, open, setOpen }) {
   const max = network ? Math.max(1, peak, sentPeak)
     : Math.max(20, Math.ceil(peak / 20) * 20)
   const axis = value => network ? formatRate(value) : `${value}${unit}`
-  const end = Math.min(values.length, HISTORY_LENGTH - 1) - 1
   const description = network ? `peak receive ${axis(peak)}, peak send ${axis(sentPeak)}` : `peak ${axis(peak)}`
   return <details className="history" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="section-title">
@@ -38,10 +37,8 @@ function History({ metric, history, core, open, setOpen }) {
         {network && <Trace values={history.net_tx} times={history.times} max={max} overview secondary/>}
       </div>
       <div className="timeline">
-        {end < 4 ? <span>Collecting samples…</span> : [1, .75, .5, .25].map(fraction => {
-          const then = history.times.at(-1 - Math.round(end * fraction))
-          return <span key={fraction}>−{Math.round((history.times.at(-1) - then) / 1000)}s</span>
-        })}
+        {values.length < 5 ? <span>Collecting samples…</span> : [1, .75, .5, .25].map(fraction =>
+          <span key={fraction}>−{Math.round(TRACE_SPAN_SECONDS * fraction)}s</span>)}
         <span>Now</span>
       </div>
     </div>

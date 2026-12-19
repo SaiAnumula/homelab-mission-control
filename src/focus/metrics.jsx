@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Activity, ArrowDown, ArrowDownUp, ArrowUp, Cpu, EthernetPort, Gauge, HardDrive, ListOrdered, MemoryStick, Thermometer } from 'lucide-react'
-import { formatBytes, formatRate, HISTORY_LENGTH } from '../live.js'
-import { Trace } from '../Trace.jsx'
+import { formatBytes, formatRate } from '../live.js'
+import { Trace, TRACE_SPAN_SECONDS } from '../Trace.jsx'
 import { sortProcesses } from './focus.js'
 
 export function reading(value, unit = '%') {
@@ -23,10 +23,8 @@ function CpuChart({ values, time }) {
     </div>
     <div className="axis">
       {[0, .25, .5, .75, 1].map(tick => {
-        const start = Math.max(0, time.length - (HISTORY_LENGTH - 1))
-        const index = start + Math.round(tick * (time.length - 1 - start))
-        const age = Math.round((time.at(-1) - time[index]) / 1000)
-        return <span key={tick}>{tick === 1 ? 'Now' : time.length >= 5 || (!tick && age) ? `${age}s ago` : ''}</span>
+        const age = Math.round((1 - tick) * TRACE_SPAN_SECONDS)
+        return <span key={tick}>{tick === 1 ? 'Now' : values.length >= 5 ? `${age}s ago` : ''}</span>
       })}
     </div>
   </div>

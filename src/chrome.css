@@ -228,14 +228,17 @@ body { margin: 0; min-height: 100vh; background: var(--mc-bg); }
   .mc-actions .mc-button { width: var(--mc-row); height: var(--mc-row); }
 }
 
-.mc-trace-scale { transform-origin: 0 100%; animation: mc-trace-rescale .35s ease; }
-.mc-trace-scroll { animation: mc-trace-scroll var(--mc-trace-interval) linear; }
+.mc-trace-scale { transform-origin: 0 1000px; animation: mc-trace-rescale .35s ease; }
+.mc-trace-scroll { animation: mc-trace-scroll var(--mc-trace-scroll-duration) linear forwards; }
 .mc-trace-dot { stroke-linecap: square; }
-.mc-trace-dot.tracking { animation: mc-trace-track var(--mc-trace-interval) linear; }
+.mc-trace-dot.tracking { animation: mc-trace-track var(--mc-trace-interval) linear forwards; }
 .mc-trace-dot.arriving { animation: mc-trace-arrive var(--mc-trace-interval) step-end; }
 
 @keyframes mc-trace-rescale { from { transform: scaleY(var(--mc-trace-scale-start)); } }
-@keyframes mc-trace-scroll { from { transform: translateX(var(--mc-trace-step)); } }
+@keyframes mc-trace-scroll {
+  from { transform: translateX(var(--mc-trace-scroll-start)); }
+  to { transform: translateX(var(--mc-trace-scroll-end)); }
+}
 @keyframes mc-trace-track { from { transform: translateY(var(--mc-trace-dot-start)); } }
 @keyframes mc-trace-arrive { from { visibility: hidden; } to { visibility: visible; } }
 
