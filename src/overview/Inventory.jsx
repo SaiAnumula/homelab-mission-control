@@ -88,8 +88,11 @@ function DeviceInventory({ device }) {
       summary={dockerError ? 'Docker check failed' : healthAlerts ? `${healthAlerts} health ${healthAlerts === 1 ? 'alert' : 'alerts'}` : `${running}/${containers.length} running`}>
       {dockerError && <div className="failing">{device.error || 'Docker status check failed'}</div>}
       {containers.map(item => {
-        const health = item.state === 'running' ? item.health : 'stopped'
-        const label = ['healthy', 'unhealthy', 'starting', 'stopped'].includes(health) ? health.toUpperCase() : 'NO CHECK'
+        const running = item.state === 'running'
+        const health = running ? item.health : 'stopped'
+        const label = running
+          ? (['healthy', 'unhealthy', 'starting'].includes(item.health) ? item.health.toUpperCase() : 'NO CHECK')
+          : (item.state || 'stopped').toUpperCase()
         return <div className="state" key={item.name}>
           <strong>{item.name}</strong><span className={health}>{label}</span>
           <span>{item.status || item.state}</span>
