@@ -211,7 +211,8 @@ article { grid-template-columns: minmax(0, 1fr) }
 .core-bar i {
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, var(--green), var(--gold) 65%, var(--red));
+  /* Stops sit on the utilization thresholds in src/severity.js: orange at 80%, red at 95%. */
+  background: linear-gradient(90deg, var(--blue) 0 70%, var(--mc-warn) 80% 90%, var(--mc-danger) 95%);
   transition: clip-path .4s ease;
 }
 .resources, .inventory { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -359,15 +360,31 @@ td .meter { flex: 1; height: 4px; margin-left: 10px; background: var(--mc-track-
 /* Clean look: one accent, a muted second series, no glows or accent strips, softer corners. */
 :root[data-look="clean"] :is(.temperature, .amber, .disk) { --tone: var(--mc-cyan) }
 :root[data-look="clean"] .temperature { color: var(--muted) }
-:root[data-look="clean"] :is(.network, .disk) :is(.rates > :last-child, .plot > .secondary) { --tone: var(--mc-muted) }
-:root[data-look="clean"] :is(.tile, .panel) { border-radius: 10px; box-shadow: 0 1px 2px light-dark(#1018280d, #0004) }
+:root[data-look="clean"] :is(.network, .disk) :is(.rates > :last-child, .plot > .secondary) { --tone: var(--mc-accent-2) }
+:root[data-look="clean"] .plot > .trace.secondary { color: var(--tone) }
+:root[data-look="clean"] :is(.tile, .panel) { border-radius: 6px; box-shadow: none }
 :root[data-look="clean"] :is(.tile, .panel)::before { content: none }
 :root[data-look="clean"] .tile[aria-selected="true"] { box-shadow: inset 0 0 0 1px var(--mc-cyan) }
-:root[data-look="clean"] :is(.status, .alerts, .demo) { border-radius: 5px }
+:root[data-look="clean"] :is(.status, .alerts, .demo) { border-radius: 4px }
 :root[data-look="clean"] .status::before { border-radius: 50%; box-shadow: none }
 :root[data-look="clean"] .plot .mc-trace-dot { stroke-linecap: round; filter: none }
 :root[data-look="clean"] :is(.meter, .meter i) { border-radius: 3px; box-shadow: none }
 :root[data-look="clean"] .core-bar { mask: none; border-radius: 3px; height: 8px; overflow: hidden }
-:root[data-look="clean"] .core-bar i { background: var(--mc-cyan) }
-:root[data-look="clean"] h3 { color: var(--text) }
+:root[data-look="clean"] .core-bar i { background: var(--tone) }
+:root[data-look="clean"] h3 { color: var(--text); font-weight: 600 }
 :root[data-look="clean"] kbd { border-radius: 4px }
+
+/* Reading severity (src/severity.js): orange from the warn threshold, red from danger.
+   :root[data-look] matches the Clean overrides above, so these win by order in both looks.
+   The value's meter and chart are siblings of its .reading, so they follow it. */
+:root[data-look] [data-severity="warn"],
+:root[data-look] .reading[data-severity="warn"] ~ :is(.meter, .chart) { --tone: var(--mc-warn) }
+:root[data-look] [data-severity="danger"],
+:root[data-look] .reading[data-severity="danger"] ~ :is(.meter, .chart) { --tone: var(--mc-danger) }
+:root[data-look] :is(.temperature, .core b)[data-severity], :root[data-look] .core[data-severity] b { color: var(--tone) }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tile, th button { transition: transform .22s var(--mc-spring) }
+  .tile:active { transform: scale(.98); transition-duration: .08s }
+  th button:active { transform: scale(.94); transition-duration: .08s }
+}

@@ -27,6 +27,10 @@
   --mc-red: light-dark(#b91c1c, #f7768e);
   --mc-purple: light-dark(#6d28d9, #bb9af7);
   --mc-blue: light-dark(#1d4ed8, #7aa2f7);
+  --mc-accent-2: var(--mc-cyan);
+  /* Reading severity, set by data-severity (src/severity.js): orange, then red. */
+  --mc-warn: light-dark(#c2410c, #ff9e64);
+  --mc-danger: var(--mc-red);
 
   --mc-track-1: light-dark(#dbe2ec, #1c2431);
   --mc-track-2: light-dark(#edf1f5, #080b10);
@@ -38,41 +42,45 @@
   color: var(--mc-text);
 }
 
-/* Clean look: neutral greys, one blue accent, and colour kept for status only.
+/* Clean look: blue-tinted neutrals, one blue accent (cyan only for a second data series),
+   and other colour kept for status and reading severity.
    Both layouts read these variables, so most of the switch happens here. */
 :root[data-look="clean"] {
   --mc-font: system-ui, -apple-system, 'Segoe UI', 'Adwaita Sans', Roboto, sans-serif;
 
-  --mc-bg: light-dark(#f6f7f9, #0f1115);
-  --mc-surface: light-dark(#ffffff, #16181d);
-  --mc-inset: light-dark(#f2f4f7, #1b1e24);
-  --mc-raised: light-dark(#ffffff, #1d2026);
-  --mc-hover: light-dark(#eef0f3, #20232a);
+  --mc-bg: light-dark(#f4f6f9, #0d1117);
+  --mc-surface: light-dark(#ffffff, #151b23);
+  --mc-inset: light-dark(#eef2f6, #1a212b);
+  --mc-raised: light-dark(#ffffff, #1c2430);
+  --mc-hover: light-dark(#e8edf3, #212a36);
 
-  --mc-border: light-dark(#e3e6eb, #2a2e36);
-  --mc-border-strong: light-dark(#cfd4dc, #383d47);
-  --mc-border-card: light-dark(#e3e6eb, #2a2e36);
-  --mc-border-subtle: light-dark(#eceef2, #23262d);
-  --mc-border-faint: light-dark(#f0f2f5, #1f2228);
+  --mc-border: light-dark(#d6dde6, #2b3542);
+  --mc-border-strong: light-dark(#bcc6d2, #3d4958);
+  --mc-border-card: light-dark(#d9e0e8, #29323e);
+  --mc-border-subtle: light-dark(#e4e9ef, #232c37);
+  --mc-border-faint: light-dark(#ebeff4, #1f2731);
   --mc-bracket: transparent;
 
-  --mc-text: light-dark(#111827, #e5e7eb);
-  --mc-muted: light-dark(#4b5563, #9ca3af);
-  --mc-dim: light-dark(#6b7280, #7c8390);
+  --mc-text: light-dark(#0f172a, #e6edf3);
+  --mc-muted: light-dark(#44505f, #a8b3c1);
+  --mc-dim: light-dark(#5a6676, #8d99a8);
 
-  --mc-cyan: light-dark(#2563eb, #7aa7f5);
+  --mc-cyan: light-dark(#1d6ae5, #58a6ff);
   --mc-blue: var(--mc-cyan);
   --mc-purple: var(--mc-cyan);
-  --mc-green: light-dark(#15803d, #5cb87a);
-  --mc-amber: light-dark(#b45309, #d6a04a);
-  --mc-red: light-dark(#b91c1c, #e5636b);
+  --mc-accent-2: light-dark(#0e8fb0, #39c5e6);
+  --mc-green: light-dark(#15803d, #3fb970);
+  --mc-amber: light-dark(#a16207, #d6a23c);
+  --mc-red: light-dark(#c81e2b, #f8545c);
+  --mc-warn: light-dark(#c2410c, #f0883e);
 
-  --mc-track-1: light-dark(#e5e7eb, #2a2e36);
+  --mc-track-1: light-dark(#e2e8ef, #262f3b);
   --mc-track-2: var(--mc-track-1);
   --mc-glow: transparent;
 }
 
-:root[data-look="clean"] .mc-header h1 { color: var(--mc-text); font-weight: 600; letter-spacing: -.02em; }
+:root[data-look="clean"] .mc-header h1 { color: var(--mc-text); font-weight: 650; letter-spacing: -.02em; }
+:root[data-look="clean"] .mc-brand span, :root[data-look="clean"] .mc-rule { font-weight: 500; }
 :root[data-look="clean"] .mc-header h1::before,
 :root[data-look="clean"] .mc-header h1::after,
 :root[data-look="clean"] .mc-rule::before,
@@ -85,9 +93,6 @@
 :root[data-look="clean"] .mc-toggle { overflow: hidden; }
 :root[data-look="clean"] .mc-panel { box-shadow: 0 6px 18px light-dark(rgb(16 24 40 / .1), rgb(0 0 0 / .35)); }
 :root[data-look="clean"] .mc-hint kbd { border-radius: 4px; }
-/* Press feedback: a quick dip that springs back on release. */
-:root[data-look="clean"] :is(.mc-button, .mc-toggle button) { transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), background-color .15s; }
-:root[data-look="clean"] :is(.mc-button, .mc-toggle button):active:not(:disabled) { transform: scale(.94); transition-duration: .08s; }
 .mc-toggle button:focus-visible { outline-offset: -3px; }
 
 :root[data-theme="light"] { color-scheme: light; }
@@ -249,5 +254,12 @@ body { margin: 0; min-height: 100vh; background: var(--mc-bg); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
-  :root[data-look="clean"] :is(.mc-button, .mc-toggle button):active { transform: none; }
+}
+
+/* Press feedback in both looks: a quick dip that springs back on release.
+   Only with motion allowed, so reduced motion gets no transform at all. */
+@media (prefers-reduced-motion: no-preference) {
+  :root { --mc-spring: cubic-bezier(.34, 1.56, .64, 1); }
+  .mc-button, .mc-toggle button { transition: transform .22s var(--mc-spring), background-color .15s, border-color .15s; }
+  :is(.mc-button, .mc-toggle button):active:not(:disabled) { transform: scale(.94); transition-duration: .08s; }
 }

@@ -13,6 +13,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - Live view refreshed every second: per-core CPU load, CPU, memory and network history graphs, load average, and the busiest processes
 - A drive list per device with mount point, usage, and SMART health when `smartctl` is available
 - Disk pressure thresholds: a mount at 80% used warns, 90% is critical, and both mark the device DEGRADED
+- Reading colours: CPU, GPU, memory and per-core values turn orange at 80% and red at 95%, temperatures at 75 °C and 90 °C (both inclusive, set in `src/severity.js`). They are display cues, not hardware limits, and don't change device status. Network rates stay uncoloured, missing readings stay neutral, and disks keep the pressure status above
 - Btrfs device error counters (`corruption_errs` and friends) collected without root when the `btrfs` binary is available
 - AMD GPU usage and VRAM from Linux sysfs, and NVIDIA GPU usage and VRAM from `nvidia-smi`
 - Docker container state, uptime, and health status, with `NO CHECK` marking containers whose image defines no healthcheck

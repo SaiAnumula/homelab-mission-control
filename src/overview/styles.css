@@ -165,7 +165,7 @@ h2 { font-size: 16px; font-weight: 500; letter-spacing: -.02em; line-height: 1.2
   align-items: center;
 }
 
-.kpi b:not(.warn, .danger), .rates { color: var(--text); }
+.kpi b, .rates { color: var(--text); }
 .kpi small { font-size: .67em; margin: .28em 0 0 .12em; letter-spacing: -.04em; }
 .rates { flex-direction: column; align-items: start; font-size: clamp(10px, 2.35cqw, 12px); letter-spacing: -.035em; justify-content: center; gap: 3px; }
 .rates span { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
@@ -339,21 +339,28 @@ progress.warning, .warn progress { color: var(--amber); }
 
 /* Clean look: one accent for every host, no glows or accent strips, hairline frames only.
    Inner frames go transparent rather than away, so every card keeps the same geometry as Terminal. */
-:root[data-look="clean"] .device-card { --accent: var(--mc-cyan); --send: var(--mc-muted); border-radius: 6px; box-shadow: none; }
+:root[data-look="clean"] .device-card { --accent: var(--mc-cyan); --send: var(--mc-accent-2); border-radius: 6px; box-shadow: none; }
 :root[data-look="clean"] .device-card::before { content: none; }
 :root[data-look="clean"] .device-icon { border-color: var(--rule); border-radius: 6px; }
 :root[data-look="clean"] :is(.kpis, .status, .live-label, .name span) { border-radius: 4px; }
 :root[data-look="clean"] :is(.kpis, .name span) { border-color: transparent; }
 :root[data-look="clean"] .status { border-color: transparent; background: color-mix(in srgb, currentColor 10%, transparent); }
 :root[data-look="clean"] .kpi { border-radius: 4px; }
-:root[data-look="clean"] :is(.kpi, .core) { transition: background-color .16s, transform .2s cubic-bezier(.34, 1.56, .64, 1); }
-:root[data-look="clean"] :is(.kpi:not(:disabled), .core):active { transform: scale(.96); transition-duration: .08s; }
 :root[data-look="clean"] .core { border-radius: 4px; }
 :root[data-look="clean"] .status i { border-radius: 50%; box-shadow: none; }
 :root[data-look="clean"] .plot .mc-trace-dot { stroke-linecap: round; filter: none; }
 :root[data-look="clean"] .section-title strong,
 :root[data-look="clean"] .io strong,
-:root[data-look="clean"] .panel summary strong { color: var(--text); }
-@media (prefers-reduced-motion: reduce) {
-  :root[data-look="clean"] :is(.kpi, .core):active { transform: none; }
+:root[data-look="clean"] .panel summary strong { color: var(--text); font-weight: 600; }
+
+/* Reading severity (src/severity.js) swaps the host accent for orange or red on the value,
+   its spark, history plot and core heat. */
+.device-card [data-severity="warn"] { --accent: var(--mc-warn); }
+.device-card [data-severity="danger"] { --accent: var(--mc-danger); }
+.kpi[data-severity] b { color: var(--accent); }
+.device-card .core[data-severity] { --heat: color-mix(in srgb, var(--accent) 52%, var(--inset)); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .kpi, .core { transition: background-color .16s, transform .22s var(--mc-spring); }
+  :is(.kpi, .core):active:not(:disabled) { transform: scale(.96); transition-duration: .08s; }
 }
