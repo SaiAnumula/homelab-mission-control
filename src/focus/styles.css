@@ -237,6 +237,8 @@ article { grid-template-columns: minmax(0, 1fr) }
 .rates b { color: var(--text); font: 500 13px var(--mono); margin-left: 2px }
 .network :is(.rates > :last-child, .plot > .secondary) { --tone: var(--teal) }
 .disk :is(.rates > :last-child, .plot > .secondary) { --tone: var(--violet) }
+/* Beats the muted .secondary text rule, which shares the class name. */
+.plot > .trace.secondary { color: var(--tone) }
 .throughput .plot { flex: 1; min-height: 55px; background-size: 12.5% 50% }
 
 table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 9px; font-size: 13px }
@@ -361,7 +363,6 @@ td .meter { flex: 1; height: 4px; margin-left: 10px; background: var(--mc-track-
 :root[data-look="clean"] :is(.temperature, .amber, .disk) { --tone: var(--mc-cyan) }
 :root[data-look="clean"] .temperature { color: var(--muted) }
 :root[data-look="clean"] :is(.network, .disk) :is(.rates > :last-child, .plot > .secondary) { --tone: var(--mc-accent-2) }
-:root[data-look="clean"] .plot > .trace.secondary { color: var(--tone) }
 :root[data-look="clean"] :is(.tile, .panel) { border-radius: 6px; box-shadow: none }
 :root[data-look="clean"] :is(.tile, .panel)::before { content: none }
 :root[data-look="clean"] .tile[aria-selected="true"] { box-shadow: inset 0 0 0 1px var(--mc-cyan) }
