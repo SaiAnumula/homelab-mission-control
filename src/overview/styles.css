@@ -203,15 +203,7 @@ h2 { font-size: 16px; font-weight: 500; letter-spacing: -.02em; line-height: 1.2
   padding: 0 5px;
 }
 
-.latest {
-  position: absolute;
-  right: 0;
-  transform: translate(50%, 50%);
-  width: 6px;
-  height: 6px;
-  background: currentColor;
-  box-shadow: 0 0 8px currentColor;
-}
+.plot .mc-trace-dot { stroke-width: 6; filter: drop-shadow(0 0 4px currentColor); }
 
 .plot {
   position: relative;
@@ -220,7 +212,7 @@ h2 { font-size: 16px; font-weight: 500; letter-spacing: -.02em; line-height: 1.2
   box-shadow: inset -1px -1px var(--rule);
 }
 
-.plot .trace { stroke-width: 2; }
+.plot .trace { stroke-width: 2; clip-path: inset(-4px); }
 .core-grid { display: grid; gap: 5px; }
 .core {
   display: flex;
@@ -351,7 +343,8 @@ progress.warning, .warn progress { color: var(--amber); }
 :root[data-look="clean"] :is(.device-icon, .kpis, .status, .live-label, .name span) { border-radius: 6px; }
 :root[data-look="clean"] .kpi { border-radius: 5px; }
 :root[data-look="clean"] .core { border-radius: 4px; }
-:root[data-look="clean"] :is(.status i, .latest) { border-radius: 50%; box-shadow: none; }
+:root[data-look="clean"] .status i { border-radius: 50%; box-shadow: none; }
+:root[data-look="clean"] .plot .mc-trace-dot { stroke-linecap: round; filter: none; }
 :root[data-look="clean"] .section-title strong,
 :root[data-look="clean"] .io strong,
 :root[data-look="clean"] .panel summary strong { color: var(--text); }
