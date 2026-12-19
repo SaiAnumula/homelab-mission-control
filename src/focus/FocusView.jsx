@@ -4,6 +4,7 @@ import { deviceStatus } from '../polling.js'
 import { clock, deviceNotice, formatUptime, icons, showLabel } from '../device.js'
 import { alertCount, hostShortcut, selectedIndex } from './focus.js'
 import { Metrics, Trace, reading } from './metrics.jsx'
+import { severity } from '../severity.js'
 import { Inventory } from './inventory.jsx'
 
 const metrics = { cpu: 'CPU', memory: 'Mem', gpu: 'GPU', temperature: 'Temp' }
@@ -72,7 +73,7 @@ function Fleet({ hosts, index }) {
         <span className="previews">
           {Object.entries(metrics).map(([key, name]) => {
             const values = history?.[key]?.slice(-36)
-            return <span key={key} className={key}>
+            return <span key={key} className={key} data-severity={severity(key, usage[key])}>
               <span>{name} <b>{reading(usage[key], key === 'temperature' ? '°C' : '%')}</b></span>
               {Number.isFinite(usage[key]) && values?.some(Number.isFinite)
                 ? <Trace values={values} max={Math.max(10, ...values)} />
