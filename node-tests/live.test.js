@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendHistory, createLivePoller, validateLiveResponse } from '../src/live.js'
+import { appendHistory, createLivePoller, restoreHistory, serializeHistory, validateLiveResponse } from '../src/live.js'
 
 const live = (cpu, cores, collectedAt = `t${cpu}`) => ({ cpu, cores, processes: [], net_rx: 10, collectedAt })
 
@@ -28,6 +28,52 @@ test('history rolls per device, skips repeated readings, and marks gaps', () => 
 test('live responses must map device ids to live objects or null', () => {
   assert.doesNotThrow(() => validateLiveResponse({ devices: { pc: live(1, []), old: null } }))
   for (const bad of [null, { devices: [] }, { devices: { pc: { cpu: 1 } } }]) assert.throws(() => validateLiveResponse(bad))
+})
+
+test('restored history trims every series to the recent window', () => {
+  let history = appendHistory({}, { pc: live(10, [1]), old: live(5, []) }, { now: 1000 })
+  const old = history.old
+  history = appendHistory(history, { pc: live(20, [2, 3]) }, { now: 2000 })
+  history = appendHistory(history, { pc: live(30, [4, 5]) }, { now: 3000 })
+  const stored = serializeHistory({ ...history, old })
+  assert.deepEqual(restoreHistory(stored, 3000).pc.cores, [[null, 2, 4], [null, 3, 5]])
+  const { pc } = restoreHistory(stored, 122000)
+  const { at, collectedAt, cores, ...series } = history.pc
+  assert.deepEqual(restoreHistory(stored, 122000), {
+    pc: {
+      at,
+      collectedAt,
+      ...Object.fromEntries(Object.entries(series).map(([key, values]) => [key, values.slice(-2)])),
+      cores,
+    },
+  })
+  assert.deepEqual(pc.times, [2000, 3000])
+  assert.deepEqual(restoreHistory(stored, 123001), {})
+})
+
+test('restore ignores invalid storage and drops malformed devices', () => {
+  const history = appendHistory({}, { pc: live(20, [1]) }, { now: 1000 })
+  const parsed = JSON.parse(serializeHistory(history))
+  for (const bad of [null, '{', '[]', '{"version":1,"devices":[]}', JSON.stringify({ ...parsed, version: 2 })]) {
+    assert.deepEqual(restoreHistory(bad, 1000), {})
+  }
+  const { pc } = parsed.devices
+  const stored = JSON.stringify({
+    ...parsed,
+    devices: { pc, badTimes: { ...pc, times: ['1000'] }, badCpu: { ...pc, cpu: [] }, badCore: { ...pc, cores: [[]] } },
+  })
+  assert.deepEqual(restoreHistory(stored, 1000), history)
+})
+
+test('the first new reading breaks a restored trace even after a quick reload', () => {
+  const history = appendHistory({}, { pc: live(10, [1]) }, { now: 1000 })
+  const restored = restoreHistory(serializeHistory(history), 1100)
+  const cached = appendHistory(restored, { pc: live(10, [1]) }, { now: 1200, restored })
+  const next = appendHistory(cached, { pc: live(20, [2]) }, { now: 2000, restored })
+  const following = appendHistory(next, { pc: live(30, [3]) }, { now: 3000, restored })
+  assert.deepEqual(following.pc.times, [1000, 1000, 2000, 3000])
+  assert.deepEqual(following.pc.cpu, [10, null, 20, 30])
+  assert.deepEqual(following.pc.cores, [[1, null, 2, 3]])
 })
 
 test('the live poller schedules itself, pauses while hidden, and resumes', async () => {
