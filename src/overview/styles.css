@@ -337,14 +337,23 @@ progress.warning, .warn progress { color: var(--amber); }
   .panel summary progress { display: none; }
 }
 
-/* Clean look: one accent for every host, no glows or accent strips, softer corners. */
-:root[data-look="clean"] .device-card { --accent: var(--mc-cyan); --send: var(--mc-muted); border-radius: 10px; box-shadow: 0 1px 2px light-dark(#1018280d, #0004); }
+/* Clean look: one accent for every host, no glows or accent strips, hairline frames only.
+   Inner frames go transparent rather than away, so every card keeps the same geometry as Terminal. */
+:root[data-look="clean"] .device-card { --accent: var(--mc-cyan); --send: var(--mc-muted); border-radius: 6px; box-shadow: none; }
 :root[data-look="clean"] .device-card::before { content: none; }
-:root[data-look="clean"] :is(.device-icon, .kpis, .status, .live-label, .name span) { border-radius: 6px; }
-:root[data-look="clean"] .kpi { border-radius: 5px; }
+:root[data-look="clean"] .device-icon { border-color: var(--rule); border-radius: 6px; }
+:root[data-look="clean"] :is(.kpis, .status, .live-label, .name span) { border-radius: 4px; }
+:root[data-look="clean"] :is(.kpis, .name span) { border-color: transparent; }
+:root[data-look="clean"] .status { border-color: transparent; background: color-mix(in srgb, currentColor 10%, transparent); }
+:root[data-look="clean"] .kpi { border-radius: 4px; }
+:root[data-look="clean"] :is(.kpi, .core) { transition: background-color .16s, transform .2s cubic-bezier(.34, 1.56, .64, 1); }
+:root[data-look="clean"] :is(.kpi:not(:disabled), .core):active { transform: scale(.96); transition-duration: .08s; }
 :root[data-look="clean"] .core { border-radius: 4px; }
 :root[data-look="clean"] .status i { border-radius: 50%; box-shadow: none; }
 :root[data-look="clean"] .plot .mc-trace-dot { stroke-linecap: round; filter: none; }
 :root[data-look="clean"] .section-title strong,
 :root[data-look="clean"] .io strong,
 :root[data-look="clean"] .panel summary strong { color: var(--text); }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look="clean"] :is(.kpi, .core):active { transform: none; }
+}

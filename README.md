@@ -21,7 +21,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - Availability over the last 24 hours and the time of the last outage, kept across restarts
 - Old readings stay on screen during an outage, labeled as outdated
 - A manual refresh button
-- Overview and Focus layouts, terminal and clean styles, and auto, light or dark themes, chosen from a settings popup
+- Overview and Focus layouts, a clean style (the default) or a btop-style terminal one, and auto, light or dark themes, chosen from a settings popup
 - A Python telemetry agent that uses only the standard library
 - One standalone Python dashboard server for development and production
 - A configurable bind address, `MISSION_CONTROL_HOST`, for private network interfaces
