@@ -92,7 +92,7 @@ export function DeviceMetrics({ snapshot, live, history }) {
   const core = selectedCore != null && selectedCore < live?.cores.length ? selectedCore : null
   const reading = key => Number.isFinite(live?.[key]) ? live[key] : snapshot[key]
   const rate = key => Number.isFinite(live?.[key]) ? formatRate(live[key]) : snapshot[`${key}_rate`]
-  const available = metric => live && (history[metric.key].some(Number.isFinite)
+  const available = metric => history && (history[metric.key].some(Number.isFinite)
     || (metric.key === 'net_rx' && history.net_tx.some(Number.isFinite)))
   const current = available(selected) || core != null ? selected : metrics.find(available)
   const vram = reading('gpu_vram')

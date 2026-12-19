@@ -2,6 +2,49 @@
 export const LIVE_INTERVAL_MS = 1000
 export const HISTORY_LENGTH = 120
 const SERIES = ['cpu', 'memory', 'gpu', 'temperature', 'net_rx', 'net_tx', 'disk_read', 'disk_write']
+const HISTORY_VERSION = 1
+
+/** @param {Record<string, any>} history */
+export function serializeHistory(history) {
+  const devices = Object.fromEntries(Object.entries(history).map(([id, entry]) => {
+    // Core histories restart on a core-count change and align with the newest times.
+    const cores = entry.cores.map(core => Array(entry.times.length - core.length).fill(null).concat(core))
+    return [id, { ...entry, cores }]
+  }))
+  return JSON.stringify({ version: HISTORY_VERSION, devices })
+}
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/** @param {string | null | undefined} stored */
+export function restoreHistory(stored, now = Date.now()) {
+  let payload
+  try {
+    payload = JSON.parse(stored ?? '')
+  } catch {
+    return {}
+  }
+  if (!Number.isFinite(now) || payload?.version !== HISTORY_VERSION || !isRecord(payload.devices)) return {}
+
+  const cutoff = now - HISTORY_LENGTH * LIVE_INTERVAL_MS
+  /** @type {Array<[string, any]>} */
+  const devices = []
+  for (const [id, entry] of Object.entries(payload.devices)) {
+    if (!isRecord(entry)) continue
+    const { at, collectedAt, times, cores } = entry
+    if (!Number.isFinite(at) || at > now || (collectedAt !== null && typeof collectedAt !== 'string')) continue
+    if (!Array.isArray(times) || !times.every((time, index) =>
+      Number.isFinite(time) && time <= at && (index === 0 || time >= times[index - 1]))) continue
+    const aligned = values => Array.isArray(values) && values.length === times.length
+      && values.every(value => value === null || Number.isFinite(value))
+    if (!SERIES.every(key => aligned(entry[key])) || !Array.isArray(cores) || !cores.every(aligned)) continue
+    const start = times.findIndex(time => time >= cutoff)
+    if (start < 0) continue
+    const series = Object.fromEntries(SERIES.map(key => [key, entry[key].slice(start)]))
+    devices.push([id, { at, collectedAt, times: times.slice(start), ...series, cores: cores.map(core => core.slice(start)) }])
+  }
+  return Object.fromEntries(devices)
+}
 
 export function validateLiveResponse(data) {
   if (!data || typeof data.devices !== 'object' || data.devices === null || Array.isArray(data.devices)) throw new Error('Invalid live telemetry response')
@@ -23,14 +66,14 @@ export function validateLiveResponse(data) {
  *
  * @param {Record<string, any>} history
  * @param {Record<string, any>} devices
- * @param {{ limit?: number, now?: number, gapMs?: number }} [options]
+ * @param {{ limit?: number, now?: number, gapMs?: number, restored?: Record<string, any> }} [options]
  */
-export function appendHistory(history, devices, { limit = HISTORY_LENGTH, now = Date.now(), gapMs = 3 * LIVE_INTERVAL_MS } = {}) {
+export function appendHistory(history, devices, { limit = HISTORY_LENGTH, now = Date.now(), gapMs = 3 * LIVE_INTERVAL_MS, restored } = {}) {
   /** @type {Record<string, any>} */
   const next = {}
   const push = (values, value) => [...(values || []), value].slice(-limit)
   for (const [id, live] of Object.entries(devices)) {
-    const previous = history[id]
+    const previous = Object.hasOwn(history, id) ? history[id] : undefined
     if (live && previous && live.collectedAt && live.collectedAt === previous.collectedAt) {
       next[id] = previous
       continue
@@ -42,7 +85,7 @@ export function appendHistory(history, devices, { limit = HISTORY_LENGTH, now = 
       next[id] = { ...gap, at: now }
       continue
     }
-    const paused = previous && now - previous.at > gapMs && previous.cpu.at(-1) !== null
+    const paused = previous && (previous === restored?.[id] || now - previous.at > gapMs) && previous.cpu.at(-1) !== null
     const sameCores = previous?.cores?.length === live.cores.length
     /** @type {Record<string, any>} */
     const entry = { at: now, collectedAt: live.collectedAt ?? null, times: push(paused ? push(previous.times, previous.at) : previous?.times, now) }
