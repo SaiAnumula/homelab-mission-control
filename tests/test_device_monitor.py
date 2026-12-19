@@ -376,6 +376,10 @@ class UptimeHistoryTests(unittest.TestCase):
                 path.write_text(corrupt)
                 with self.subTest(corrupt=corrupt[:30]), self.assertLogs(dashboard.LOGGER, "WARNING"):
                     self.assertIsNone(monitor().get([DEVICE])["devices"][0]["availability"]["percent"])
+            # Deep nesting overflows the decoder only on a small enough stack, so raise it directly.
+            with patch.object(dashboard.json, "loads", side_effect=RecursionError("too deep")), \
+                    self.assertLogs(dashboard.LOGGER, "WARNING"):
+                self.assertIsNone(monitor().get([DEVICE])["devices"][0]["availability"]["percent"])
 
 
 class HealthTests(unittest.TestCase):
