@@ -16,7 +16,7 @@
         if (theme === 'light' || theme === 'dark') {
           document.documentElement.setAttribute('data-theme', theme)
         }
-        document.documentElement.setAttribute('data-look', localStorage.getItem('mc-look') === 'clean' ? 'clean' : 'terminal')
+        document.documentElement.setAttribute('data-look', localStorage.getItem('mc-look') === 'terminal' ? 'terminal' : 'clean')
       } catch (_) {}
     </script>
   </head>

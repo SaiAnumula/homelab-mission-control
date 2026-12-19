@@ -47,7 +47,7 @@ export const saveView = (storage, view) => save(storage, VIEW_KEY, view)
  * @param {{ getItem?: (key: string) => string | null } | null | undefined} storage
  * @returns {LookMode}
  */
-export const readLook = storage => /** @type {LookMode} */ (read(storage, LOOK_KEY, 'clean', 'terminal'))
+export const readLook = storage => /** @type {LookMode} */ (read(storage, LOOK_KEY, 'terminal', 'clean'))
 
 /**
  * @param {{ setItem?: (key: string, value: string) => void } | null | undefined} storage
