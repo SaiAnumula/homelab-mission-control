@@ -134,3 +134,19 @@ test('request failures poll fast, then fall back to the normal interval', async 
   assert.deepEqual(h.delays, [1000, 1000, 10000, 10000, 1000])
   h.poller.stop()
 })
+
+test('HTTP errors surface server diagnostic messages and fall back on non-JSON bodies', async () => {
+  const diagnostic = 'Device 2 has a duplicate id'
+  const cases = [
+    [{ ok: false, status: 503, json: async () => ({ error: diagnostic }) }, diagnostic],
+    [{ ok: false, status: 502, json: async () => { throw new SyntaxError('Unexpected token <') } }, 'Telemetry service unavailable'],
+    [{ ok: false, status: 503, json: async () => ({ error: '   ' }) }, 'Telemetry service unavailable'],
+    [{ ok: false, status: 503, json: async () => null }, 'Telemetry service unavailable'],
+  ]
+  for (const [response, expected] of cases) {
+    const h = harness(async () => response)
+    await h.poller.refresh()
+    assert.deepEqual(h.events[1], ['error', expected])
+    h.poller.stop()
+  }
+})
