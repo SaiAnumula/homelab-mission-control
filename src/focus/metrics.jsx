@@ -1,7 +1,8 @@
-import { useId, useState } from 'react'
+import { use, useId, useState } from 'react'
 import { Activity, ArrowDown, ArrowDownUp, ArrowUp, Cpu, EthernetPort, Gauge, HardDrive, ListOrdered, MemoryStick, Thermometer } from 'lucide-react'
 import { formatBytes, formatRate } from '../live.js'
 import { sortProcesses } from './focus.js'
+import { ThresholdsContext, level } from '../thresholds.js'
 
 export function reading(value, unit = '%') {
   return Number.isFinite(value) ? `${value}${unit}` : 'N/A'
@@ -74,6 +75,7 @@ function CoreBar({ value }) {
 
 function Processor({ specs, usage, live, history }) {
   const cores = live?.cores ?? []
+  const { cpu, temperature } = use(ThresholdsContext)
   return <section className={`panel processor cpu ${cores.length ? '' : 'single'}`}>
     <div className="total">
       <div className="heading">
@@ -81,8 +83,8 @@ function Processor({ specs, usage, live, history }) {
         <span>{specs.cpu} {specs.cores && <b>{specs.cores}</b>}</span>
       </div>
       <div className="reading">
-        <strong>{reading(usage.cpu)}</strong>
-        {Number.isFinite(usage.temperature) && <span className="temperature"><Thermometer size={16} />{reading(usage.temperature, '°C')}</span>}
+        <strong className={level(usage.cpu, cpu)}>{reading(usage.cpu)}</strong>
+        {Number.isFinite(usage.temperature) && <span className={`temperature ${level(usage.temperature, temperature)}`}><Thermometer size={16} />{reading(usage.temperature, '°C')}</span>}
         {!!live?.load?.length && <div className="load">
           <span>Load avg</span>
           {live.load.map((value, i) => <b key={i} title={`${[1, 5, 15][i]} minute average`}>{value.toFixed(2)}</b>)}
@@ -99,7 +101,7 @@ function Processor({ specs, usage, live, history }) {
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
           <span>C{i}</span>
           <CoreBar value={value} />
-          <b className={value > 85 ? 'danger' : value > 70 ? 'warn' : ''}>{reading(value)}</b>
+          <b className={level(value, cpu)}>{reading(value)}</b>
         </div>)}
       </div>
     </div>}
@@ -111,11 +113,12 @@ function Resource({ gpu = false, specs, usage, live, history }) {
   const name = gpu ? 'GPU' : 'Memory'
   const sub = gpu ? usage.gpu_vram : live?.swap
   const detail = gpu ? specs.gpu : specs.memory && `${specs.memory} installed`
+  const threshold = use(ThresholdsContext)[key]
   const bytes = !gpu && Number.isFinite(live?.memory_used) && Number.isFinite(live?.memory_total)
   return <section className={`panel resource ${key}`}>
     <div className="heading"><h3>{gpu ? <Gauge /> : <MemoryStick />}{name}</h3><span>{detail}</span></div>
     <div className="reading">
-      <strong>{reading(usage[key])}</strong>
+      <strong className={level(usage[key], threshold)}>{reading(usage[key])}</strong>
       {bytes && <span>{formatBytes(live.memory_used)} / {formatBytes(live.memory_total)}</span>}
       {Number.isFinite(usage[key]) && <Trace values={history?.[key]} label={`${name} history`} />}
     </div>

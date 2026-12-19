@@ -1,6 +1,7 @@
-import { useId, useState } from 'react'
+import { use, useId, useState } from 'react'
 import { Activity, ArrowDown, ArrowUp, ChevronDown, Cpu, HardDrive, ListOrdered } from 'lucide-react'
 import { formatBytes, formatRate } from '../live.js'
+import { ThresholdsContext, level } from '../thresholds.js'
 
 function Trace({ values, max, secondary = false }) {
   const id = useId()
@@ -80,6 +81,7 @@ function History({ metric, history, core, open, setOpen }) {
 }
 
 function Cores({ live, core, selectCore }) {
+  const { cpu } = use(ThresholdsContext)
   const columns = Math.min(6, Math.max(3, Math.ceil(live.cores.length / 4)))
   return <div className="cores">
     <div className="section-title">
@@ -87,7 +89,7 @@ function Cores({ live, core, selectCore }) {
       {live.load?.length > 0 && <span title="Load averages over 1, 5 and 15 minutes">Load <code>{live.load.map(value => value.toFixed(2)).join('  ')}</code></span>}
     </div>
     <div className={columns === 6 ? 'core-grid dense' : 'core-grid'} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-      {live.cores.map((value, index) => <button type="button" key={index} className="core" aria-label={`Core ${index}: ${value}%`} aria-pressed={index === core}
+      {live.cores.map((value, index) => <button type="button" key={index} className={`core ${level(value, cpu)}`} aria-label={`Core ${index}: ${value}%`} aria-pressed={index === core}
         title={index === core ? 'Return to device history' : `Show core ${index} history`}
         onClick={() => selectCore(index === core ? null : index)}
         style={{ backgroundColor: `color-mix(in srgb, var(--heat) ${Math.min(100, Math.max(0, value))}%, var(--idle))` }}>
@@ -130,6 +132,7 @@ export function DeviceMetrics({ snapshot, live, history }) {
     || (metric.key === 'net_rx' && history.net_tx.some(Number.isFinite)))
   const current = available(selected) || core != null ? selected : metrics.find(available)
   const vram = reading('gpu_vram')
+  const thresholds = use(ThresholdsContext)
   return <section className="metrics" aria-label={live ? 'Live telemetry' : 'Snapshot telemetry'}>
     <div className="kpis">
       {metrics.map(metric => {
@@ -147,7 +150,7 @@ export function DeviceMetrics({ snapshot, live, history }) {
           {network ? <span className="rates">
             <span><ArrowDown size={12} aria-label="Receive"/>{rate('net_rx') || '—'}</span>
             <span><ArrowUp size={12} aria-label="Send"/>{rate('net_tx') || '—'}</span>
-          </span> : <b className={value > 85 ? 'danger' : value > 70 ? 'warn' : ''}>
+          </span> : <b className={level(value, thresholds[key])}>
             {Number.isFinite(value) ? <>{value}<small>{key === 'temperature' ? '°C' : '%'}</small></> : '—'}
           </b>}
           {!live && !network && Number.isFinite(value) && <progress aria-label={title} max="100" value={value}/>}

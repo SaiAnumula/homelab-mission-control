@@ -47,7 +47,8 @@ tbody tr:hover { background: var(--inset) }
 .cpu, .cyan, .network { --tone: var(--blue) }
 .memory, .purple { --tone: var(--violet) }
 .gpu, .green { --tone: var(--teal) }
-.temperature, .amber, .disk { --tone: var(--gold) }
+.amber, .disk { --tone: var(--gold) }
+.temperature { --tone: var(--muted); color: var(--muted) }
 .up { --state: var(--green) }
 .stale, .degraded { --state: var(--gold) }
 .down { --state: var(--red) }
@@ -151,7 +152,7 @@ article { grid-template-columns: minmax(0, 1fr) }
 .reading strong { font-size: 29px; line-height: 1.1; letter-spacing: -.04em; font-weight: 500; color: var(--tone) }
 .total strong { font-size: 37px }
 .total .reading { gap: 16px; flex-wrap: wrap }
-.temperature { display: inline-flex; align-items: center; gap: 3px; color: var(--gold) }
+.temperature { display: inline-flex; align-items: center; gap: 3px }
 .load { margin-left: auto; color: var(--muted); font-size: 12px }
 .load b { color: var(--text); font: 13px var(--mono) }
 .chart {
@@ -365,8 +366,7 @@ td .meter { flex: 1; height: 4px; margin-left: 10px; background: var(--mc-track-
 }
 
 /* Clean look: one accent, a muted second series, no glows or accent strips, softer corners. */
-:root[data-look="clean"] :is(.temperature, .amber, .disk) { --tone: var(--mc-cyan) }
-:root[data-look="clean"] .temperature { color: var(--muted) }
+:root[data-look="clean"] :is(.amber, .disk) { --tone: var(--mc-cyan) }
 :root[data-look="clean"] :is(.network, .disk) :is(.rates > :last-child, .plot > .secondary) { --tone: var(--mc-muted) }
 :root[data-look="clean"] :is(.tile, .panel) { border-radius: 10px; box-shadow: 0 1px 2px light-dark(#1018280d, #0004) }
 :root[data-look="clean"] :is(.tile, .panel)::before { content: none }

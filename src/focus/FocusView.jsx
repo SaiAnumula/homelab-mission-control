@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { use, useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, Clock3, Server } from 'lucide-react'
 import { deviceStatus } from '../polling.js'
 import { clock, deviceNotice, formatUptime, icons, showLabel } from '../device.js'
 import { alertCount, hostShortcut, selectedIndex } from './focus.js'
 import { Metrics, Trace, reading } from './metrics.jsx'
 import { Inventory } from './inventory.jsx'
+import { ThresholdsContext, level } from '../thresholds.js'
 
 const metrics = { cpu: 'CPU', memory: 'Mem', gpu: 'GPU', temperature: 'Temp' }
 const checkedTime = date => Number.isFinite(Date.parse(date)) ? clock.format(new Date(date)) : 'Waiting'
@@ -29,6 +30,7 @@ function Status({ status }) {
 function Fleet({ hosts, index }) {
   const rail = useRef(/** @type {HTMLDivElement | null} */ (null))
   const count = hosts.length
+  const thresholds = use(ThresholdsContext)
   useEffect(() => {
     const railNode = rail.current
     const tab = railNode?.querySelectorAll('button')[index]
@@ -73,7 +75,7 @@ function Fleet({ hosts, index }) {
           {Object.entries(metrics).map(([key, name]) => {
             const values = history?.[key]?.slice(-36)
             return <span key={key} className={key}>
-              <span>{name} <b>{reading(usage[key], key === 'temperature' ? '°C' : '%')}</b></span>
+              <span>{name} <b className={level(usage[key], thresholds[key])}>{reading(usage[key], key === 'temperature' ? '°C' : '%')}</b></span>
               {Number.isFinite(usage[key]) && values?.some(Number.isFinite)
                 ? <Trace values={values} max={Math.max(10, ...values)} />
                 : <i />}
