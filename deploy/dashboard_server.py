@@ -322,17 +322,22 @@ def uptime_summary(spans, now):
 
 
 def parse_uptime_history(data, now):
-    """Validate a saved history: {"devices": {id: [[start, end, up], ...]}} in order, none in the future."""
+    """Validate a saved history: {"devices": {id: [[start, end, up], ...]}} in order.
+
+    Time after ``now``, left by a clock that stepped back since the save, is cut off. Time more
+    than UPTIME_WINDOW_SECONDS after it marks the file corrupt.
+    """
     devices = data.get("devices") if isinstance(data, dict) else None
     if not isinstance(devices, dict):
         raise ValueError("expected an object with a devices object")
     for spans in devices.values():
         if not isinstance(spans, list) or not all(
             isinstance(span, list) and len(span) == 3 and is_number(span[0]) and is_number(span[1])
-            and 0 <= span[0] <= span[1] <= now and isinstance(span[2], bool) for span in spans
+            and 0 <= span[0] <= span[1] <= now + UPTIME_WINDOW_SECONDS and isinstance(span[2], bool) for span in spans
         ) or any(later[0] < earlier[1] for earlier, later in zip(spans, spans[1:])):
             raise ValueError("expected each device to hold ordered [start, end, up] spans")
-    return devices
+    return {device_id: [[start, min(end, now), up] for start, end, up in spans if start <= now]
+            for device_id, spans in devices.items()}
 
 
 def reject_constant(_value):
