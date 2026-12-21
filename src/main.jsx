@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity, CircleAlert, LayoutGrid, Minus, Monitor, Moon, PanelTop, RefreshCw, Settings, Sun, Terminal } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, CircleAlert, LayoutGrid, Minus, Monitor, Moon, PanelTop, RefreshCw, Settings, Sun, Terminal } from 'lucide-react'
 import './chrome.css'
 import './alerts.css'
 import overviewStyles from './overview/styles.css?inline'
@@ -10,7 +10,7 @@ import { FocusView } from './focus/FocusView.jsx'
 import { createPoller, deviceStatus } from './polling.js'
 import { appendHistory, createLivePoller, restoreHistory, serializeHistory } from './live.js'
 import { STORAGE_KEY, applyTheme, readPreference, savePreference } from './theme.js'
-import { readLook, readView, saveLook, saveView } from './view.js'
+import { orderDevices, readDeviceOrder, readLook, readView, saveDeviceOrder, saveLook, saveView } from './view.js'
 import { headerIncidents } from './incidents.js'
 import { THRESHOLD_METRICS, ThresholdsContext, readThresholds, saveThresholds, thresholdError } from './thresholds.js'
 
@@ -294,13 +294,36 @@ function App() {
     saveThresholds(getStorage(), key, pair)
     setThresholds(previous => ({ ...previous, [key]: pair }))
   }
+  const [deviceOrder, setDeviceOrder] = useState(() => readDeviceOrder(getStorage()))
+  const devices = orderDevices(data.devices, deviceOrder)
+  const orderList = useRef(/** @type {HTMLOListElement | null} */ (null))
+  const [lastMove, setLastMove] = useState(/** @type {{ index: number, direction: number, message: string } | null} */ (null))
+  useLayoutEffect(() => {
+    if (!lastMove) return
+    const row = orderList.current?.children[lastMove.index]
+    const preferred = row?.querySelector(`button[data-direction="${lastMove.direction}"]:enabled`)
+    const target = preferred ?? row?.querySelector('button:enabled')
+    if (target instanceof globalThis.HTMLButtonElement) target.focus({ preventScroll: true })
+  }, [lastMove])
+  const moveDevice = (/** @type {number} */ index, /** @type {number} */ offset) => {
+    const order = devices.map(device => device.id)
+    const destination = index + offset
+    order.splice(destination, 0, ...order.splice(index, 1))
+    saveDeviceOrder(getStorage(), order)
+    setDeviceOrder(order)
+    setLastMove({
+      index: destination,
+      direction: offset,
+      message: `${devices[index].name} moved to position ${destination + 1} of ${order.length}.`,
+    })
+  }
   const { View } = views[view]
   const stale = Boolean(error)
-  const statuses = data.devices.map(device => deviceStatus(device, stale))
+  const statuses = devices.map(device => deviceStatus(device, stale))
   const count = statuses.length
   const online = statuses.filter(status => status === 'up').length
   const healthy = statuses.filter(status => status === 'up' || status === 'offline').length
-  const incidents = headerIncidents(data.devices, statuses, stale)
+  const incidents = headerIncidents(devices, statuses, stale)
   const recovery = stale || statuses.some(status => status === 'stale' || status === 'down')
   const updated = Date.parse(data.updatedAt ?? '')
   const summary = stale ? 'TELEMETRY STALE' : loading && !count ? 'CONNECTING' : !count ? 'NO NODES'
@@ -329,6 +352,21 @@ function App() {
             <div className="mc-panel-row"><span aria-hidden="true">STYLE</span><Toggle label="Style" options={looks} value={look} onChange={changeLook} /></div>
             <div className="mc-panel-row"><span aria-hidden="true">THEME</span><Toggle label="Theme" options={themes} value={themeMode} onChange={chooseTheme} /></div>
             <ThresholdEditor value={thresholds} onChange={changeThresholds} />
+            {devices.length > 1 && <div className="mc-panel-row">
+              <span id="mc-device-order-label">DEVICE ORDER</span>
+              <ol ref={orderList} className="mc-device-order" aria-labelledby="mc-device-order-label">
+                {devices.map((device, index) => <li key={device.id}>
+                  <div>
+                    <span>{device.name}</span>
+                    <button type="button" className="mc-button" aria-label={`Move ${device.name} up`}
+                      title="Move up" data-direction="-1" disabled={index === 0} onClick={() => moveDevice(index, -1)}><ArrowUp size={14}/></button>
+                    <button type="button" className="mc-button" aria-label={`Move ${device.name} down`}
+                      title="Move down" data-direction="1" disabled={index === devices.length - 1} onClick={() => moveDevice(index, 1)}><ArrowDown size={14}/></button>
+                  </div>
+                </li>)}
+              </ol>
+              <span className="mc-order-message" role="status">{lastMove?.message}</span>
+            </div>}
           </SettingsMenu>
         </div>
       </div>
@@ -339,7 +377,7 @@ function App() {
       <span>{recovery && 'RECOVERY · '}{pollDelay / 1000}S{Object.values(live).some(Boolean) && ' · LIVE 1S'}</span>
     </div>
     <ThresholdsContext value={thresholds}>
-      <View data={data} loading={loading} error={error} live={live} history={history} reveal={reveal} />
+      <View data={{ ...data, devices }} loading={loading} error={error} live={live} history={history} reveal={reveal} />
     </ThresholdsContext>
   </main>
 }
