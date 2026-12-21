@@ -1,6 +1,7 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { Activity, ArrowDown, ArrowDownUp, ArrowUp, Cpu, EthernetPort, Gauge, HardDrive, ListOrdered, MemoryStick, Thermometer } from 'lucide-react'
 import { formatBytes, formatRate } from '../live.js'
+import { Trace, TRACE_SPAN_SECONDS } from '../Trace.jsx'
 import { sortProcesses } from './focus.js'
 
 export function reading(value, unit = '%') {
@@ -12,54 +13,18 @@ export function Meter({ value }) {
   return <span className="meter" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(value, 100))}%` }} /></span>
 }
 
-/** @param {{ values?: Array<number | null>, max?: number, label?: string, large?: boolean, secondary?: boolean }} props */
-export function Trace({ values = [], max = 100, label, large = false, secondary = false }) {
-  const id = useId()
-  const paths = []
-  let line = '', start = 0
-  for (let i = 0; i < values.length; i++) {
-    const value = values[i]
-    if (value == null || !Number.isFinite(value)) continue
-    const end = values.length === 1 ? 1000 : Math.round(1000 * i / (values.length - 1))
-    const y = Math.round(1000 * (1 - Math.min(1, Math.max(0, value / max))))
-    if (!line) start = end
-    line += `${line ? 'L' : 'M'}${end} ${y}`
-    if (!Number.isFinite(values[i + 1])) {
-      paths.push(<g key={i}>
-        <path d={`${line}V1000H${start}Z`} fill={`url(#${id})`} />
-        <path d={start === end ? line + 'h0' : line} fill="none" stroke="currentColor" vectorEffect="non-scaling-stroke" />
-      </g>)
-      line = ''
-    }
-  }
-  if (!paths.length) return null
-  const a11y = label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true }
-  return <svg className={secondary ? 'trace secondary' : 'trace'} viewBox="0 0 1000 1000" preserveAspectRatio="none" {...a11y}>
-    <defs>
-      <linearGradient id={id} x2="0" y2="1">
-        <stop stopColor="currentColor" stopOpacity={large ? .42 : .27} />
-        <stop offset="1" stopColor="currentColor" stopOpacity=".035" />
-      </linearGradient>
-    </defs>
-    {paths}
-  </svg>
-}
-
 function CpuChart({ values, time }) {
   const peak = Math.max(...values)
   const max = Math.min(100, Math.max(20, Math.ceil(peak / 20) * 20))
-  const last = values.at(-1)
   return <div className="chart">
     <div className="scale">{[1, .75, .5, .25, 0].map(tick => <span key={tick}>{max * tick}%</span>)}</div>
     <div className="plot">
-      <Trace label={`CPU history, peak ${peak}%`} values={values} max={max} large />
-      {Number.isFinite(last) && <i style={{ bottom: `${Math.min(100, last / max * 100)}%` }} />}
+      <Trace label={`CPU history, peak ${peak}%`} values={values} times={time} max={max} large latest />
     </div>
     <div className="axis">
       {[0, .25, .5, .75, 1].map(tick => {
-        const index = Math.round(tick * (time.length - 1))
-        const age = Math.round((time.at(-1) - time[index]) / 1000)
-        return <span key={tick}>{tick === 1 ? 'Now' : time.length >= 5 || (!tick && age) ? `${age}s ago` : ''}</span>
+        const age = Math.round((1 - tick) * TRACE_SPAN_SECONDS)
+        return <span key={tick}>{tick === 1 ? 'Now' : values.length >= 5 ? `${age}s ago` : ''}</span>
       })}
     </div>
   </div>
@@ -117,7 +82,7 @@ function Resource({ gpu = false, specs, usage, live, history }) {
     <div className="reading">
       <strong>{reading(usage[key])}</strong>
       {bytes && <span>{formatBytes(live.memory_used)} / {formatBytes(live.memory_total)}</span>}
-      {Number.isFinite(usage[key]) && <Trace values={history?.[key]} label={`${name} history`} />}
+      {Number.isFinite(usage[key]) && <Trace values={history?.[key]} times={history?.times} label={`${name} history`} />}
     </div>
     <Meter value={usage[key]} />
     {(gpu || live) && <div className="secondary">
@@ -143,7 +108,7 @@ function Throughput({ disk = false, usage, live, history }) {
       <b>{Number.isFinite(live?.[key]) ? formatRate(live[key]) : usage[key + '_rate'] || 'N/A'}</b>
     </span>)}</div>
     {available && <div className="plot">{keys.map((key, i) =>
-      <Trace key={key} label={names[i] + ' history'} values={history[key]} max={peak || 1} secondary={i === 1} />)}</div>}
+      <Trace key={key} label={names[i] + ' history'} values={history[key]} times={history.times} max={peak || 1} secondary={i === 1} />)}</div>}
   </section>
 }
 
