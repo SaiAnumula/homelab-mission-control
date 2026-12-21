@@ -289,7 +289,13 @@ def record_uptime(spans, at, up, resumed=True):
     """
     if spans and at < spans[-1][1]:
         return spans
-    spans = [span for span in spans if span[1] > at - UPTIME_WINDOW_SECONDS]
+    kept = [span for span in spans if span[1] > at - UPTIME_WINDOW_SECONDS]
+    # Keep the newest pre-window span when none remain in the window or the next one shares
+    # its state, so an outage split by a restart still reads as one outage in uptime_summary.
+    dropped = len(spans) - len(kept)
+    if dropped and (not kept or kept[0][2] == spans[dropped - 1][2]):
+        kept.insert(0, spans[dropped - 1])
+    spans = kept
     if resumed and spans and at - spans[-1][1] <= UPTIME_GAP_SECONDS:
         start, end, last_up = spans[-1]
         if last_up == up:
@@ -309,6 +315,7 @@ def uptime_summary(spans, now):
     previous_up = True
     for start, end, up in spans:
         if end <= window_start:
+            previous_up = up
             continue
         length = max(0, min(end, now) - max(start, window_start))
         observed += length

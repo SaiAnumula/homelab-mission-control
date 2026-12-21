@@ -318,6 +318,8 @@ class UptimeHistoryTests(unittest.TestCase):
     def test_outage_across_a_restart_keeps_its_first_down_time(self):
         spans = [[DAY, DAY + 100, True], [DAY + 100, DAY + 200, False], [DAY + 900, DAY + 1000, False]]
         self.assertEqual(dashboard.uptime_summary(spans, DAY + 1000)["lastDownAt"], "2027-01-15T08:01:40+00:00")
+        spans = self.record((0, False), (100, False), (40000, False), (40100, False), (90000, False))
+        self.assertIsNone(dashboard.uptime_summary(spans, DAY + 90000)["lastDownAt"])
 
     def test_scheduled_offline_hours_are_not_an_outage(self):
         clock, real = {"now": 0}, dashboard.datetime
