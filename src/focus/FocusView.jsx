@@ -1,5 +1,6 @@
 import { use, useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, Clock3, Server } from 'lucide-react'
+import { Availability } from '../Availability.jsx'
 import { deviceStatus } from '../polling.js'
 import { clock, deviceNotice, formatUptime, icons, showLabel } from '../device.js'
 import { alertCount, hostShortcut, selectedIndex } from './focus.js'
@@ -107,6 +108,7 @@ function Host({ host, index }) {
       <div className="freshness">
         {!outdated && <span className={live ? 'healthy' : ''}><Activity size={15} />{live ? 'Live 1s' : 'Snapshot'}</span>}
         <span>Last checked {checkedTime(device.checkedAt)}</span>
+        <Availability availability={device.availability} />
       </div>
     </div>
     {notice && <div className={`notice ${status === 'offline' ? 'offline' : 'warn'}`} role="status">
