@@ -22,3 +22,7 @@ __pycache__/
 coverage/
 .vite/
 npm-debug.log*
+
+# External monitor config and credentials belong outside the checkout.
+external-monitor.json
+monitor.env

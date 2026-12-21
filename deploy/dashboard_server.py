@@ -917,6 +917,20 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(LIVE_MONITOR.get(load_devices()))
             except ConfigurationError as error:
                 return self.send_json({"error": str(error)}, status=503)
+        if path == "/api/monitor":
+            state_path = os.environ.get("MISSION_CONTROL_MONITOR_STATE")
+            if not state_path:
+                return self.send_json({"error": "External monitoring is disabled"}, status=404)
+            try:
+                report = json.loads(Path(state_path).read_text())["report"]
+                if report["schemaVersion"] != 1:
+                    raise ValueError("Unsupported monitor report version")
+                health = report["health"]
+                age = time.time() - health["lastCompletedAt"]
+                health["stale"] = age < -1 or age > health["staleAfterSeconds"]
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                return self.send_json({"error": "External monitoring data unavailable"}, status=503)
+            return self.send_json(report)
         if path == "/api" or path.startswith("/api/"):
             return self.send_json({"error": "Not found"}, status=404)
         dist_root = DIST.resolve()

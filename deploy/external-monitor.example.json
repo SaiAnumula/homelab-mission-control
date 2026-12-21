@@ -1,0 +1,29 @@
+{
+  "intervalSeconds": 60,
+  "timeoutSeconds": 4,
+  "failureThreshold": 2,
+  "recoveryThreshold": 2,
+  "graceSeconds": 30,
+  "timezone": "UTC",
+  "hosts": [
+    {
+      "id": "home-node",
+      "agentHealthUrl": "http://home-node.example:4243/api/health",
+      "services": {
+        "dashboard": "https://home-node.example:8444/api/health",
+        "photos": "https://home-node.example/photos-health",
+        "media": "https://home-node.example/media-health"
+      }
+    },
+    {
+      "id": "travel-node",
+      "agentHealthUrl": "http://travel-node.example:4243/api/health",
+      "expectedOffline": true
+    },
+    {
+      "id": "scheduled-node",
+      "agentHealthUrl": "http://scheduled-node.example:4243/api/health",
+      "offlineHours": "23:00-07:00"
+    }
+  ]
+}

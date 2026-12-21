@@ -7,6 +7,8 @@ import overviewStyles from './overview/styles.css?inline'
 import focusStyles from './focus/styles.css?inline'
 import { OverviewView } from './overview/OverviewView.jsx'
 import { FocusView } from './focus/FocusView.jsx'
+import { ExternalMonitorSection } from './monitor/ExternalMonitorSection.jsx'
+import { useExternalMonitor } from './monitor/useExternalMonitor.js'
 import { createPoller, deviceStatus } from './polling.js'
 import { appendHistory, createLivePoller, restoreHistory, serializeHistory } from './live.js'
 import { STORAGE_KEY, applyTheme, readPreference, savePreference } from './theme.js'
@@ -207,6 +209,7 @@ function ThresholdEditor({ value, onChange }) {
 
 function App() {
   const [themeMode, chooseTheme] = useTheme()
+  const monitor = useExternalMonitor()
   const [data, setData] = useState(/** @type {{ devices: Array<{id: string, name: string, online: boolean, checkedAt?: string}>, updatedAt?: string }} */ ({ devices: [] }))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -343,7 +346,7 @@ function App() {
             : 'WAITING'}</small></b>
         </div>
         <div className="mc-actions">
-          <button type="button" className="mc-button" onClick={() => poller.current?.refresh()} disabled={loading}
+          <button type="button" className="mc-button" onClick={() => { poller.current?.refresh(); if (monitor.state.status !== 'disabled') monitor.refresh() }} disabled={loading}
             aria-label="Refresh telemetry" title="Refresh telemetry" aria-busy={loading}>
             <RefreshCw size={14} className={loading ? 'mc-spin' : ''}/>
           </button>
@@ -372,6 +375,7 @@ function App() {
       </div>
       <Incidents incidents={incidents} onReveal={id => setReveal({ id })}/>
     </header>
+    <ExternalMonitorSection monitor={monitor} devices={devices} view={view} />
     <div className="mc-rule">
       <span>{stale ? 'STALE TELEMETRY' : 'TELEMETRY'}</span><i/>
       <span>{recovery && 'RECOVERY · '}{pollDelay / 1000}S{Object.values(live).some(Boolean) && ' · LIVE 1S'}</span>

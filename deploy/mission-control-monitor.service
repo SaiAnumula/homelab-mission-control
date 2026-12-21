@@ -1,0 +1,18 @@
+[Unit]
+Description=Mission Control External Monitor
+
+[Service]
+Type=simple
+Environment=MISSION_CONTROL_MONITOR_CONFIG=%h/.config/mission-control-monitor/config.json
+Environment=MISSION_CONTROL_MONITOR_STATE=%h/.local/state/mission-control-monitor/state.json
+EnvironmentFile=-%h/.config/mission-control-monitor/monitor.env
+WorkingDirectory=%h/.local/share/mission-control-dashboard
+ExecStart=/usr/bin/python3 %h/.local/share/mission-control-dashboard/external_monitor.py
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
