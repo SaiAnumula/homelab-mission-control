@@ -297,6 +297,8 @@ The dashboard answers 403 unless the request's `Host` is a loopback, private, li
 
 If your agents use a token, give the dashboard the same `MISSION_CONTROL_AGENT_TOKEN` through an `EnvironmentFile=` line with mode 0600, as in the agent setup. The dashboard sends it to every agent and never to `/api/health`. Agents without a token ignore it. A device whose agent rejects the token shows "Agent rejected the request; check MISSION_CONTROL_AGENT_TOKEN".
 
+For independent outage detection and Discord alerts, run the [external monitor](docs/EXTERNAL_MONITORING.md) with a dashboard instance outside the home network.
+
 ## Docker monitoring
 
 The agent queries the Docker Engine API directly over the local Unix socket (`/var/run/docker.sock`, or `DOCKER_HOST=unix://...` when set) as its service user. If that user can't reach the Docker socket, add it to the `docker` group:

@@ -1,6 +1,6 @@
 # Feature map
 
-Single page (`index.html` → `src/main.jsx`). The Python server serves `dist/` and `/api/devices` (10 s snapshot) and `/api/live` (1 s metrics).
+Single page (`index.html` → `src/main.jsx`). The Python server serves `dist/`, `/api/devices` (10 s snapshot), `/api/live` (1 s metrics), and `/api/monitor` (off-site probe snapshot when `MISSION_CONTROL_MONITOR_STATE` is set).
 
 ## Header (`src/main.jsx`, `src/chrome.css`, `src/alerts.css`)
 | Element | Selector | Notes |
