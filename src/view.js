@@ -1,5 +1,6 @@
 export const VIEW_KEY = 'mc-view'
 export const LOOK_KEY = 'mc-look'
+const DEVICE_ORDER_KEY = 'mc-device-order'
 
 /** @typedef {'overview' | 'focus'} ViewMode */
 /** @typedef {'terminal' | 'clean'} LookMode */
@@ -54,3 +55,32 @@ export const readLook = storage => /** @type {LookMode} */ (read(storage, LOOK_K
  * @param {LookMode} look
  */
 export const saveLook = (storage, look) => save(storage, LOOK_KEY, look)
+
+/**
+ * @param {{ getItem?: (key: string) => string | null } | null | undefined} storage
+ * @returns {string[]}
+ */
+export function readDeviceOrder(storage) {
+  try {
+    const value = JSON.parse(storage?.getItem?.(DEVICE_ORDER_KEY) ?? '[]')
+    return Array.isArray(value) ? value.filter(id => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * @param {{ setItem?: (key: string, value: string) => void } | null | undefined} storage
+ * @param {string[]} order
+ */
+export const saveDeviceOrder = (storage, order) => save(storage, DEVICE_ORDER_KEY, JSON.stringify(order))
+
+/**
+ * @template {{ id: string }} T
+ * @param {T[]} devices
+ * @param {string[]} order
+ */
+export function orderDevices(devices, order) {
+  const rank = new Map(order.map((id, index) => [id, index]))
+  return [...devices].sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length))
+}

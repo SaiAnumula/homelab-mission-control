@@ -7,8 +7,8 @@ Single page (`index.html` → `src/main.jsx`). The Python server serves `dist/` 
 |---|---|---|
 | Summary | `.mc-summary` | `NETWORK UP` / `NETWORK DEGRADED` / `TELEMETRY STALE`; `.mc-warn` when not healthy |
 | Refresh | `button[aria-label="Refresh telemetry"]` | Polls `/api/devices` now |
-| Settings | `button[aria-label="Settings"]` → `#mc-settings-panel` | Layout, Style (look), Theme toggles, and Thresholds (orange/red limits stored in `localStorage['mc-thresholds']`); Escape closes |
-| Host incidents | `nav.mc-incidents[aria-label="Host incidents"]` | One `button.mc-incident` per down or stale host, in config order. `.mc-incident-down` / `.mc-incident-stale`. Expected-offline and degraded hosts are not listed |
+| Settings | `button[aria-label="Settings"]` → `#mc-settings-panel` | Layout, Style (look), Theme toggles, Thresholds (`localStorage['mc-thresholds']`), and Device order (`ol.mc-device-order`, Move up / Move down per device, saved in `localStorage['mc-device-order']`); Escape closes |
+| Host incidents | `nav.mc-incidents[aria-label="Host incidents"]` | One `button.mc-incident` per down or stale host, in display order. `.mc-incident-down` / `.mc-incident-stale`. Expected-offline and degraded hosts are not listed |
 | Telemetry failure | `.mc-incidents-global[role="status"]` | Replaces the host list while `/api/devices` fails and hosts were loaded |
 
 Pressing an incident button sends a reveal request to the active layout: the target gets focus, scrolls into view and briefly carries `.mc-revealed`.

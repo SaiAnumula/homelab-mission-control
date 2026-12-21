@@ -64,7 +64,7 @@ strong { color: var(--text); font-size: 12px; font-weight: 500; }
 
 .device-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 375px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(375px, (100% - 20px) / 3)), 1fr));
   align-items: start;
   gap: 10px;
 }
