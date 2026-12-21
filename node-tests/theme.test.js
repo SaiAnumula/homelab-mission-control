@@ -193,11 +193,17 @@ test('layout preference defaults to the overview and survives broken storage', (
   assert.doesNotThrow(() => saveView({ setItem: () => { throw new Error('quota') } }, 'focus'))
 })
 
-test('style preference defaults to the terminal look', () => {
-  assert.equal(readLook({ getItem: key => (key === LOOK_KEY ? 'clean' : null) }), 'clean')
-  for (const value of ['terminal', 'bogus', null]) assert.equal(readLook({ getItem: () => value }), 'terminal')
-  assert.equal(readLook({ getItem: () => { throw new Error('denied') } }), 'terminal')
+test('style preference defaults to the clean look and keeps a saved choice', () => {
+  assert.equal(readLook({ getItem: key => (key === LOOK_KEY ? 'terminal' : null) }), 'terminal')
+  for (const value of ['clean', 'bogus', '', null]) assert.equal(readLook({ getItem: () => value }), 'clean')
+  assert.equal(readLook({ getItem: () => { throw new Error('denied') } }), 'clean')
+  assert.equal(readLook(null), 'clean')
+  assert.equal(readLook({}), 'clean')
   const saved = new Map()
-  saveLook({ setItem: (key, value) => saved.set(key, value) }, 'clean')
-  assert.equal(saved.get(LOOK_KEY), 'clean')
+  for (const look of /** @type {const} */ (['terminal', 'clean'])) {
+    saveLook({ setItem: (key, value) => saved.set(key, value) }, look)
+    assert.equal(saved.get(LOOK_KEY), look)
+    assert.equal(readLook({ getItem: key => saved.get(key) ?? null }), look)
+  }
+  assert.doesNotThrow(() => saveLook({ setItem: () => { throw new Error('quota') } }, 'terminal'))
 })

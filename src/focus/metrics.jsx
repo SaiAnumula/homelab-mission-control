@@ -3,6 +3,7 @@ import { Activity, ArrowDown, ArrowDownUp, ArrowUp, Cpu, EthernetPort, Gauge, Ha
 import { formatBytes, formatRate } from '../live.js'
 import { Trace, TRACE_SPAN_SECONDS } from '../Trace.jsx'
 import { sortProcesses } from './focus.js'
+import { severity } from '../severity.js'
 
 export function reading(value, unit = '%') {
   return Number.isFinite(value) ? `${value}${unit}` : 'N/A'
@@ -45,9 +46,9 @@ function Processor({ specs, usage, live, history }) {
         <h3><Cpu />CPU</h3>
         <span>{specs.cpu} {specs.cores && <b>{specs.cores}</b>}</span>
       </div>
-      <div className="reading">
+      <div className="reading" data-severity={severity('cpu', usage.cpu)}>
         <strong>{reading(usage.cpu)}</strong>
-        {Number.isFinite(usage.temperature) && <span className="temperature"><Thermometer size={16} />{reading(usage.temperature, '°C')}</span>}
+        {Number.isFinite(usage.temperature) && <span className="temperature" data-severity={severity('temperature', usage.temperature)}><Thermometer size={16} />{reading(usage.temperature, '°C')}</span>}
         {!!live?.load?.length && <div className="load">
           <span>Load avg</span>
           {live.load.map((value, i) => <b key={i} title={`${[1, 5, 15][i]} minute average`}>{value.toFixed(2)}</b>)}
@@ -61,10 +62,10 @@ function Processor({ specs, usage, live, history }) {
       <div className="heading"><h3><Activity />Per-core usage</h3><span>{cores.length} logical CPUs</span></div>
       <div className={`core-grid ${cores.length > 8 ? 'wide' : ''}`}>
         {cores.map((value, i) => <div key={i} className="core" role="meter" aria-label={`Core ${i}`}
-          aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={value} data-severity={severity('core', value)}>
           <span>C{i}</span>
           <CoreBar value={value} />
-          <b className={value > 85 ? 'danger' : value > 70 ? 'warn' : ''}>{reading(value)}</b>
+          <b>{reading(value)}</b>
         </div>)}
       </div>
     </div>}
@@ -79,7 +80,7 @@ function Resource({ gpu = false, specs, usage, live, history }) {
   const bytes = !gpu && Number.isFinite(live?.memory_used) && Number.isFinite(live?.memory_total)
   return <section className={`panel resource ${key}`}>
     <div className="heading"><h3>{gpu ? <Gauge /> : <MemoryStick />}{name}</h3><span>{detail}</span></div>
-    <div className="reading">
+    <div className="reading" data-severity={severity(key, usage[key])}>
       <strong>{reading(usage[key])}</strong>
       {bytes && <span>{formatBytes(live.memory_used)} / {formatBytes(live.memory_total)}</span>}
       {Number.isFinite(usage[key]) && <Trace values={history?.[key]} times={history?.times} label={`${name} history`} />}

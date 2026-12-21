@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Activity, ArrowDown, ArrowUp, ChevronDown, Cpu, HardDrive, ListOrdered } from 'lucide-react'
 import { formatBytes, formatRate } from '../live.js'
 import { Trace, TRACE_SPAN_SECONDS } from '../Trace.jsx'
+import { severity } from '../severity.js'
 
 const metrics = [
   { key: 'cpu', label: 'CPU', title: 'CPU load' },
@@ -23,7 +24,7 @@ function History({ metric, history, core, open, setOpen }) {
     : Math.max(20, Math.ceil(peak / 20) * 20)
   const axis = value => network ? formatRate(value) : `${value}${unit}`
   const description = network ? `peak receive ${axis(peak)}, peak send ${axis(sentPeak)}` : `peak ${axis(peak)}`
-  return <details className="history" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="history" data-severity={severity(core != null ? 'core' : key, values.at(-1))} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="section-title">
       <strong><Activity size={15}/>{label}<span className="live-label">Live</span></strong>
       {network ? <span className="legend"><span>↓ Receive</span><span>↑ Send</span></span>
@@ -54,6 +55,7 @@ function Cores({ live, core, selectCore }) {
     </div>
     <div className={columns === 6 ? 'core-grid dense' : 'core-grid'} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
       {live.cores.map((value, index) => <button type="button" key={index} className="core" aria-label={`Core ${index}: ${value}%`} aria-pressed={index === core}
+        data-severity={severity('core', value)}
         title={index === core ? 'Return to device history' : `Show core ${index} history`}
         onClick={() => selectCore(index === core ? null : index)}
         style={{ backgroundColor: `color-mix(in srgb, var(--heat) ${Math.min(100, Math.max(0, value))}%, var(--idle))` }}>
@@ -108,12 +110,12 @@ export function DeviceMetrics({ snapshot, live, history }) {
         const max = Math.max(network ? 1 : 20, ...values.slice(-30).filter(Number.isFinite), ...tx.slice(-30).filter(Number.isFinite))
         return <button type="button" className="kpi" disabled={!enabled} key={key} onClick={() => { selectCore(null); select(metric); setHistoryOpen(true) }}
           title={enabled ? `Show ${title.toLowerCase()} history` : title}
-          aria-pressed={core == null && current === metric}>
+          aria-pressed={core == null && current === metric} data-severity={severity(key, value)}>
           <span>{label}</span>
           {network ? <span className="rates">
             <span><ArrowDown size={12} aria-label="Receive"/>{rate('net_rx') || '—'}</span>
             <span><ArrowUp size={12} aria-label="Send"/>{rate('net_tx') || '—'}</span>
-          </span> : <b className={value > 85 ? 'danger' : value > 70 ? 'warn' : ''}>
+          </span> : <b>
             {Number.isFinite(value) ? <>{value}<small>{key === 'temperature' ? '°C' : '%'}</small></> : '—'}
           </b>}
           {!live && !network && Number.isFinite(value) && <progress aria-label={title} max="100" value={value}/>}
