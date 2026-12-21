@@ -7,14 +7,14 @@ Single page (`index.html` → `src/main.jsx`). The Python server serves `dist/` 
 |---|---|---|
 | Summary | `.mc-summary` | `NETWORK UP` / `NETWORK DEGRADED` / `TELEMETRY STALE`; `.mc-warn` when not healthy |
 | Refresh | `button[aria-label="Refresh telemetry"]` | Polls `/api/devices` now |
-| Settings | `button[aria-label="Settings"]` → `#mc-settings-panel` | Layout, Style (look), Theme toggles; Escape closes |
+| Settings | `button[aria-label="Settings"]` → `#mc-settings-panel` | Layout, Style (look), Theme toggles, and Thresholds (orange/red limits stored in `localStorage['mc-thresholds']`); Escape closes |
 | Host incidents | `nav.mc-incidents[aria-label="Host incidents"]` | One `button.mc-incident` per down or stale host, in config order. `.mc-incident-down` / `.mc-incident-stale`. Expected-offline and degraded hosts are not listed |
 | Telemetry failure | `.mc-incidents-global[role="status"]` | Replaces the host list while `/api/devices` fails and hosts were loaded |
 
 Pressing an incident button sends a reveal request to the active layout: the target gets focus, scrolls into view and briefly carries `.mc-revealed`.
 
 ## Layouts
-Chosen in Settings, stored in `localStorage['mc-view']` (`overview` default, `focus`). Look in `localStorage['mc-look']` (`terminal` default, `clean`).
+Chosen in Settings, stored in `localStorage['mc-view']` (`overview` default, `focus`). Look in `localStorage['mc-look']` (`clean` default, `terminal`).
 
 - **Overview** (`src/overview/`): `section.device-grid` of `article.device-card#device-card-<id>`. Incident → focuses that card.
 - **Focus** (`src/focus/`): `.fleet[role="tablist"]` of `button.tile#host-tab-<index>`, panel `#host-panel`. Selection is `location.hash` = encoded host id. Keys: `←`/`→`, `1`–`9`. Incident → sets the hash and focuses that tab.

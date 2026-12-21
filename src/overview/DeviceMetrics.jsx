@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { use, useState } from 'react'
 import { Activity, ArrowDown, ArrowUp, ChevronDown, Cpu, HardDrive, ListOrdered } from 'lucide-react'
 import { formatBytes, formatRate } from '../live.js'
 import { Trace, TRACE_SPAN_SECONDS } from '../Trace.jsx'
-import { severity } from '../severity.js'
+import { ThresholdsContext, level } from '../thresholds.js'
 
 const metrics = [
   { key: 'cpu', label: 'CPU', title: 'CPU load' },
@@ -13,6 +13,7 @@ const metrics = [
 ]
 
 function History({ metric, history, core, open, setOpen }) {
+  const thresholds = use(ThresholdsContext)
   const { key, title } = metric
   const values = core != null ? history.cores[core] : history[key]
   const label = core != null ? `Core ${core} load` : title
@@ -24,7 +25,9 @@ function History({ metric, history, core, open, setOpen }) {
     : Math.max(20, Math.ceil(peak / 20) * 20)
   const axis = value => network ? formatRate(value) : `${value}${unit}`
   const description = network ? `peak receive ${axis(peak)}, peak send ${axis(sentPeak)}` : `peak ${axis(peak)}`
-  return <details className="history" data-severity={severity(core != null ? 'core' : key, values.at(-1))} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+  const threshold = core != null ? thresholds.cpu : thresholds[key]
+  const tone = threshold ? level(values.at(-1), threshold) : ''
+  return <details className="history" data-severity={tone || undefined} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="section-title">
       <strong><Activity size={15}/>{label}<span className="live-label">Live</span></strong>
       {network ? <span className="legend"><span>↓ Receive</span><span>↑ Send</span></span>
@@ -47,6 +50,7 @@ function History({ metric, history, core, open, setOpen }) {
 }
 
 function Cores({ live, core, selectCore }) {
+  const { cpu } = use(ThresholdsContext)
   const columns = Math.min(6, Math.max(3, Math.ceil(live.cores.length / 4)))
   return <div className="cores">
     <div className="section-title">
@@ -54,13 +58,15 @@ function Cores({ live, core, selectCore }) {
       {live.load?.length > 0 && <span title="Load averages over 1, 5 and 15 minutes">Load <code>{live.load.map(value => value.toFixed(2)).join('  ')}</code></span>}
     </div>
     <div className={columns === 6 ? 'core-grid dense' : 'core-grid'} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-      {live.cores.map((value, index) => <button type="button" key={index} className="core" aria-label={`Core ${index}: ${value}%`} aria-pressed={index === core}
-        data-severity={severity('core', value)}
+      {live.cores.map((value, index) => {
+        const tone = level(value, cpu)
+        return <button type="button" key={index} className={`core ${tone}`} aria-label={`Core ${index}: ${value}%`} aria-pressed={index === core}
+        data-severity={tone || undefined}
         title={index === core ? 'Return to device history' : `Show core ${index} history`}
         onClick={() => selectCore(index === core ? null : index)}
         style={{ backgroundColor: `color-mix(in srgb, var(--heat) ${Math.min(100, Math.max(0, value))}%, var(--idle))` }}>
         <span>{index}</span>{value}%
-      </button>)}
+      </button>})}
     </div>
   </div>
 }
@@ -98,6 +104,7 @@ export function DeviceMetrics({ snapshot, live, history }) {
     || (metric.key === 'net_rx' && history.net_tx.some(Number.isFinite)))
   const current = available(selected) || core != null ? selected : metrics.find(available)
   const vram = reading('gpu_vram')
+  const thresholds = use(ThresholdsContext)
   return <section className="metrics" aria-label={live ? 'Live telemetry' : 'Snapshot telemetry'}>
     <div className="kpis">
       {metrics.map(metric => {
@@ -108,14 +115,15 @@ export function DeviceMetrics({ snapshot, live, history }) {
         const values = enabled ? history[key].slice(-31) : []
         const tx = enabled && network ? history.net_tx.slice(-31) : []
         const max = Math.max(network ? 1 : 20, ...values.slice(-30).filter(Number.isFinite), ...tx.slice(-30).filter(Number.isFinite))
+        const tone = !network && thresholds[key] ? level(value, thresholds[key]) : ''
         return <button type="button" className="kpi" disabled={!enabled} key={key} onClick={() => { selectCore(null); select(metric); setHistoryOpen(true) }}
           title={enabled ? `Show ${title.toLowerCase()} history` : title}
-          aria-pressed={core == null && current === metric} data-severity={severity(key, value)}>
+          aria-pressed={core == null && current === metric} data-severity={tone || undefined}>
           <span>{label}</span>
           {network ? <span className="rates">
             <span><ArrowDown size={12} aria-label="Receive"/>{rate('net_rx') || '—'}</span>
             <span><ArrowUp size={12} aria-label="Send"/>{rate('net_tx') || '—'}</span>
-          </span> : <b>
+          </span> : <b className={tone}>
             {Number.isFinite(value) ? <>{value}<small>{key === 'temperature' ? '°C' : '%'}</small></> : '—'}
           </b>}
           {!live && !network && Number.isFinite(value) && <progress aria-label={title} max="100" value={value}/>}
