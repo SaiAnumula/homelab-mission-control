@@ -20,7 +20,7 @@ function hostData(device, stale, sample, series) {
       if (Number.isFinite(live[key])) usage[key] = live[key]
     }
   }
-  return { device, status, outdated, usage, live, history: live ? series : null }
+  return { device, status, outdated, usage, live, history: outdated ? null : series }
 }
 
 function Status({ status }) {

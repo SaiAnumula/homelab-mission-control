@@ -18,7 +18,8 @@ function Availability({ availability }) {
 function DeviceCard({ device, status, live, history }) {
   const Icon = icons[device.type] || Server
   const outdated = ['stale', 'down', 'offline'].includes(status)
-  const fresh = status === 'down' || status === 'offline' ? null : live
+  const offline = status === 'down' || status === 'offline'
+  const fresh = offline ? null : live
   const notice = deviceNotice(device, status, 'Waiting for telemetry')
   return <article className="device-card" data-accent={device.accent} aria-label={device.name}>
     <div className="card-head">
@@ -39,7 +40,7 @@ function DeviceCard({ device, status, live, history }) {
         {notice}
         {outdated && <div>Values may be outdated.{device.lastGoodAt && <> Last telemetry <Timestamp iso={device.lastGoodAt}/></>}</div>}
       </div></div>}
-    <DeviceMetrics snapshot={device.usage || {}} live={fresh} history={history}/>
+    <DeviceMetrics snapshot={device.usage || {}} live={fresh} history={offline ? null : history}/>
     <Inventory device={device}/>
     <div className="checked">
       <span>{!fresh && 'Snapshot · '}Last checked <Timestamp iso={device.checkedAt}/></span>

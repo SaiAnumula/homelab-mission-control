@@ -7,7 +7,7 @@ import focusStyles from './focus/styles.css?inline'
 import { OverviewView } from './overview/OverviewView.jsx'
 import { FocusView } from './focus/FocusView.jsx'
 import { createPoller, deviceStatus } from './polling.js'
-import { appendHistory, createLivePoller } from './live.js'
+import { appendHistory, createLivePoller, restoreHistory, serializeHistory } from './live.js'
 import { STORAGE_KEY, applyTheme, readPreference, savePreference } from './theme.js'
 import { readLook, readView, saveLook, saveView } from './view.js'
 
@@ -31,12 +31,22 @@ const themes = {
 }
 
 const updateClock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
+const LIVE_HISTORY_KEY = 'mc-live-history'
+const HISTORY_SAVE_INTERVAL = 5000
 
 function getStorage() {
   try {
     return globalThis.localStorage
   } catch {
     return null
+  }
+}
+
+function readHistory() {
+  try {
+    return restoreHistory(getStorage()?.getItem(LIVE_HISTORY_KEY))
+  } catch {
+    return {}
   }
 }
 
@@ -125,13 +135,30 @@ function App() {
   const [pollDelay, setPollDelay] = useState(10000)
   const poller = useRef(/** @type {ReturnType<typeof createPoller> | null} */ (null))
   const [live, setLive] = useState(/** @type {Record<string, any>} */ ({}))
-  const [history, setHistory] = useState(/** @type {Record<string, any>} */ ({}))
+  const [history, setHistory] = useState(readHistory)
+  const latestHistory = useRef(history)
   useEffect(() => {
+    const restored = latestHistory.current
+    let saved = restored
+    let lastWrite = -Infinity
+    const saveHistory = () => {
+      const current = latestHistory.current
+      if (current === saved) return
+      lastWrite = globalThis.performance.now()
+      try {
+        getStorage()?.setItem(LIVE_HISTORY_KEY, serializeHistory(current))
+        saved = current
+      } catch {
+        // The dashboard still works when storage is full or unavailable.
+      }
+    }
     const visible = () => document.visibilityState === 'visible'
     const livePoller = createLivePoller({
       onData: ({ devices }) => {
         setLive(devices)
-        setHistory(previous => appendHistory(previous, devices, { now: Date.now() }))
+        latestHistory.current = appendHistory(latestHistory.current, devices, { restored })
+        setHistory(latestHistory.current)
+        if (globalThis.performance.now() - lastWrite >= HISTORY_SAVE_INTERVAL) saveHistory()
       },
       // Without live data the cards fall back to the ten-second snapshot.
       onError: () => setLive({}),
@@ -147,13 +174,16 @@ function App() {
     livePoller.resume()
     active.refresh()
     const onVisibility = () => {
+      if (document.visibilityState === 'hidden') saveHistory()
       if (!visible()) return
       livePoller.resume()
       active.refresh()
     }
     document.addEventListener('visibilitychange', onVisibility)
+    globalThis.addEventListener('pagehide', saveHistory)
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
+      globalThis.removeEventListener('pagehide', saveHistory)
       livePoller.stop()
       active.stop()
       poller.current = null
