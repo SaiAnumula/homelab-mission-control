@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { Box, Cog, HardDrive, Layers } from 'lucide-react'
-import { hasErrors } from '../polling.js'
+import { hasErrors, primaryDisk } from '../polling.js'
 import { Meter, reading } from './metrics.jsx'
 
 function Drive({ drive }) {
@@ -66,7 +66,7 @@ function Workloads({ items, docker = false, error = '' }) {
 function HostInventory({ device }) {
   const drives = device.drives ?? []
   const primary = drives.find(d => d.primary) ?? drives[0]
-  const disk = device.usage?.disk ?? primary?.usage
+  const { usage: disk, label: diskLabel } = primaryDisk(device)
   const failed = device.docker_status === 'error'
   const workloads = failed || device.containers?.length || device.services?.length
   return <div className={`inventory ${workloads ? '' : 'single'}`}>
@@ -74,7 +74,7 @@ function HostInventory({ device }) {
       <section className="panel">
         <div className="heading">
           <h3><HardDrive />Storage</h3>
-          {Number.isFinite(disk) && <span>Root <b>{reading(disk)} used</b></span>}
+          {Number.isFinite(disk) && <span>{diskLabel} <b>{reading(disk)} used</b></span>}
         </div>
         {primary ? <>
           <Drive drive={primary} />

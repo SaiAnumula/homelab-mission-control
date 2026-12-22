@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPoller, deviceStatus, validateTelemetry } from '../src/polling.js'
+import { createPoller, deviceStatus, primaryDisk, validateTelemetry } from '../src/polling.js'
 import { validateLiveResponse } from '../src/live.js'
 import { validateMonitorReport } from '../src/monitor/monitor.js'
 import { createDemoFetch } from '../src/demo.js'
@@ -244,4 +244,13 @@ test('createDemoFetch anchors historical timestamps while advancing live heartbe
   assert.equal(monitor2.incidents[0].endedAt, monitor1.incidents[0].endedAt)
   assert.equal(monitor2.incidents[0].transitions[1].at, monitor1.incidents[0].transitions[1].at)
   assert.equal(loads, 1)
+})
+
+test('the disk reading is labelled with the mount it was measured on', () => {
+  const device = (mount, primary = true) => ({ usage: { disk: 95 }, drives: [{ mount: '/data', usage: 10 }, { mount, primary, usage: 95 }] })
+  assert.deepEqual(primaryDisk(device('/home')), { usage: 95, label: '/home' })
+  assert.deepEqual(primaryDisk(device('/')), { usage: 95, label: 'Root' })
+  assert.deepEqual(primaryDisk(device(null)), { usage: 95, label: 'Disk' })
+  assert.deepEqual(primaryDisk({ drives: [{ mount: '/data', usage: 10 }] }), { usage: 10, label: '/data' })
+  assert.deepEqual(primaryDisk({ usage: { disk: 40 } }), { usage: 40, label: 'Disk' })
 })
