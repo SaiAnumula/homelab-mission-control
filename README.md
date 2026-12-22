@@ -20,6 +20,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - systemd service monitoring for the units you list, such as game servers
 - UP, DOWN, DEGRADED, and STALE status per device, with last-checked times
 - Availability over the last 24 hours and the time of the last outage, kept across restarts
+- A 7-day record of what was wrong with each device and when, served at `/api/problems`
 - Old readings stay on screen during an outage, labeled as outdated
 - A manual refresh button
 - Overview and Focus layouts, a clean style (the default) or a btop-style terminal one, and auto, light or dark themes, chosen from a settings popup
@@ -137,7 +138,34 @@ Each card's footer shows how much of the last 24 hours the device was up, such a
 - A device inside its `offlineHours` counts as neither, so a PC that sleeps overnight doesn't lose availability or show a scheduled shutdown as its last outage.
 - The card shows "Not enough uptime data yet" until the server has 5 minutes of checks for the device. The percentage rounds down, so any outage keeps it below 100%.
 
-The server saves the history to `uptime-history.json` in the same directory as the device configuration, once a minute and on shutdown. It writes a temporary file and renames it over the old one, so a crash mid-write keeps the previous copy. The file holds 24 hours of state changes per device, and Git ignores it. The dashboard drops history for devices removed from the configuration. A missing or unreadable file is logged, and the history starts empty. The dashboard user needs write access to that directory.
+The server saves the history to `uptime-history.json` in the same directory as the device configuration, once a minute and on shutdown, together with the problem history below. It writes a temporary file and renames it over the old one, so a crash mid-write keeps the previous copy. The file holds 24 hours of state changes and 7 days of problems per device, and Git ignores it. The dashboard drops history for devices removed from the configuration. A missing or unreadable file is logged, and the history starts empty. If only the availability or only the problems are damaged, the other part still loads. Files from versions without problem history load as they are. The dashboard user needs write access to that directory.
+
+### Problem history
+
+`GET /api/problems` lists what was wrong with the configured devices over the last 7 days, newest first, including anything still wrong. The dashboard page doesn't show it yet. The reasons are the same ones that make a device DOWN or DEGRADED.
+
+```json
+{
+  "problems": [
+    {
+      "device": "nas", "kind": "disk_usage", "subject": "sda", "severity": "critical",
+      "detail": "93% used on /data", "state": "ended",
+      "start": "2026-01-10T03:00:00+00:00", "end": "2026-01-10T04:10:00+00:00",
+      "lastSeenAt": "2026-01-10T04:09:50+00:00", "goneAt": "2026-01-10T04:10:00+00:00"
+    }
+  ],
+  "updatedAt": "2026-01-10T09:00:00+00:00"
+}
+```
+
+- `kind` is `device` (DOWN), `service`, `container`, `drive_health`, `disk_usage`, `btrfs`, `docker` or `agent`. `subject` names the service, container, drive or mount, and is null for `device`, `docker` and `agent`.
+- `state` is `ongoing` when the latest check saw the problem, `ended` when a check found it gone, and `unknown` when the latest check couldn't tell. Problems inside a device are unknown while it is STALE, DOWN or in its `offlineHours`, and after a restart until its first check. A container is also unknown while Docker can't be read, and a drive or Btrfs mount while its reading is missing.
+- `start` is the first check that saw the problem, and `lastSeenAt` the last. `goneAt` is the first check that found it gone. `end` equals `goneAt` when those two checks were at most 60 seconds apart. Otherwise `end` is null, because the problem ended at an unknown time between them.
+- The list includes a problem once checks at least 2 minutes apart have seen it, so a routine container restart or one bad reading stays out. DOWN appears right away.
+- A problem that returns within 5 minutes of clearing continues the same entry, so an entry can include short healthy spells.
+- `severity` is the worst level reached, and `detail` goes with it. A disk that goes from warning to critical stays one entry. DOWN, a failing drive and critical disk usage are `critical`; everything else is `warning`.
+- STALE is not a problem, and the server records nothing during `offlineHours`.
+- The server keeps at most 300 entries per device and drops the oldest finished ones first. It tracks at most 50 ongoing problems of each kind per device. It cuts names and details at 128 characters and doesn't store the text of an agent's own error message.
 
 ### Browser polling
 
@@ -402,7 +430,7 @@ Don't forward these ports on your router. Use Tailscale grants or ACLs to limit 
 - Bind both only to trusted networks, preferably a tailnet with access controls.
 - Never expose ports 4242, 4243, or 8080 to the public internet.
 - The token travels over plain HTTP. Use it alongside a trusted network such as a tailnet, not instead of one.
-- Keep real device configuration out of Git. The repository ignores both runtime JSON files and the uptime history.
+- Keep real device configuration out of Git. The repository ignores both runtime JSON files and the uptime and problem history.
 - Don't put auth keys, API tokens, passwords, or reusable Tailscale credentials in device configuration.
 - Telemetry reveals host hardware, usage, service names, and container names. Treat it as private data.
 - Docker group membership gives broad control of the host. Use a dedicated, trusted service user when possible.
