@@ -4,6 +4,8 @@ Mission Control is a self-hosted dashboard, styled after btop, that shows the st
 
 It is meant for a trusted LAN or a private overlay network such as Tailscale. It needs no cloud account or external database.
 
+[Open the live demo](https://saianumula.github.io/homelab-mission-control/). It runs in your browser on simulated hosts, with no server behind it.
+
 ## Features
 
 - A device grid that fills the screen width
@@ -101,6 +103,7 @@ npm test                       # Python unittest + frontend helper tests
 npm run lint                   # ESLint; warnings fail
 npm run typecheck              # TypeScript checks frontend JavaScript/JSX
 npm run build                  # Production Vite assets
+npm run build:demo             # Static demo on simulated hosts, as deployed to GitHub Pages
 python3 -W error -m unittest discover -s tests
 python3 -W error -m compileall -q agent deploy tests
 ```

@@ -59,5 +59,7 @@ jobs:
         run: npm run typecheck
       - name: Test frontend helpers
         run: npm run test:node
+      - name: Build GitHub Pages demo
+        run: npm run build:demo
       - name: Build frontend
         run: npm run build

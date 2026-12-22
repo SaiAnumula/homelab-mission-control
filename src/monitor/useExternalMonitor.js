@@ -5,8 +5,10 @@ const CLOCK_TICK_MS = 5000
 
 /**
  * Subscribe to GET /api/monitor with automatic pause while hidden and a lightweight age clock.
+ *
+ * @param {{ fetcher?: typeof fetch }} [options]
  */
-export function useExternalMonitor() {
+export function useExternalMonitor({ fetcher } = {}) {
   const [state, setState] = useState(/** @type {import('./monitor.js').MonitorState} */ ({
     status: 'idle',
     report: null,
@@ -19,6 +21,7 @@ export function useExternalMonitor() {
   useEffect(() => {
     const visible = () => document.visibilityState === 'visible'
     const active = createMonitorPoller({
+      fetcher,
       onState: next => {
         setState(next)
         setNowSec(Date.now() / 1000)
@@ -39,7 +42,7 @@ export function useExternalMonitor() {
       active.stop()
       poller.current = null
     }
-  }, [])
+  }, [fetcher])
 
   // Keep relative ages ("last sweep 25s ago", "Ongoing · 4m") current only while visible with data.
   const activeClock = state.status !== 'idle' && state.status !== 'disabled' && state.report !== null
