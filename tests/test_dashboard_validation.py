@@ -44,12 +44,15 @@ class ConfigurationTests(unittest.TestCase):
                 dashboard.validate_devices([{**DEVICE, "offlineHours": bad}])
 
     def test_api_config_failure_has_error_status(self):
-        handler = object.__new__(dashboard.Handler)
-        handler.path = "/api/devices?fixture=1"
-        handler.send_json = Mock()
-        with patch.object(dashboard, "load_devices", side_effect=dashboard.ConfigurationError("Bad fixture")):
-            handler.do_GET()
-        handler.send_json.assert_called_once_with({"error": "Bad fixture"}, status=503)
+        for path in ("/api/devices?fixture=1", "/api/problems"):
+            handler = object.__new__(dashboard.Handler)
+            handler.path = path
+            handler.send_json = Mock()
+            with self.subTest(path=path), patch.object(
+                dashboard, "load_devices", side_effect=dashboard.ConfigurationError("Bad fixture")
+            ):
+                handler.do_GET()
+            handler.send_json.assert_called_once_with({"error": "Bad fixture"}, status=503)
 
     def test_api_returns_cached_payload_without_collecting_again(self):
         handler = object.__new__(dashboard.Handler)
@@ -205,6 +208,31 @@ class TelemetryValidationTests(unittest.TestCase):
         self.assertEqual([drive["usage_status"] for drive in result["drives"]],
                          ["warning", "ok", None, "critical", "ok"])
         self.assertNotIn("usage_status", payload["drives"][0])
+
+    def test_status_follows_from_the_listed_problems(self):
+        for extra, expected in (
+            ({"online": False}, {("device", ""): "critical"}),
+            ({"error": "boom"}, {("agent", ""): "warning"}),
+            ({"docker_status": "error", "error": "boom"}, {("docker", ""): "warning"}),
+            ({"services": [{"id": "web.service", "name": "Web", "state": "failed"}]},
+             {("service", "web.service"): "warning"}),
+            ({"containers": [{"name": "a", "state": "exited"}, {"name": "b", "state": "running", "health": "starting"},
+                             {"name": "c", "state": "running", "health": "healthy"}]},
+             {("container", "a"): "warning", ("container", "b"): "warning"}),
+            ({"drives": [{"name": "sda", "health": "failing", "usage": 85}, {"name": "sdb", "health": "warning"},
+                         {"name": "sdc", "usage_status": "critical"}, {"name": "sdd", "health": "healthy", "usage": 5}]},
+             {("drive_health", "sda"): "critical", ("disk_usage", "sda"): "warning",
+              ("drive_health", "sdb"): "warning", ("disk_usage", "sdc"): "critical"}),
+            ({"btrfs": [{"mount": "/", "status": "errors", "total_errors": 2}]}, {("btrfs", "/"): "warning"}),
+            ({"containers": [], "services": [], "drives": [], "btrfs": None}, {}),
+        ):
+            with self.subTest(extra=extra):
+                stats = {"online": True, **extra}
+                problems = dashboard.telemetry_problems(stats)
+                self.assertEqual({key: severity for key, (severity, _detail) in problems.items()}, expected)
+                status = "up" if not expected else "down" if ("device", "") in expected else "degraded"
+                self.assertEqual(dashboard.telemetry_status(stats), status)
+                self.assertNotIn("boom", str(problems))
 
     def test_json_response_has_error_status_and_no_store(self):
         handler = object.__new__(dashboard.Handler)

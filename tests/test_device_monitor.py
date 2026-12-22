@@ -1,6 +1,7 @@
 from tests import safety  # noqa: F401; no live monitoring
 
 import io
+import json
 import tempfile
 import threading
 import unittest
@@ -394,6 +395,284 @@ class UptimeHistoryTests(unittest.TestCase):
             with patch.object(dashboard.json, "loads", side_effect=RecursionError("too deep")), \
                     self.assertLogs(dashboard.LOGGER, "WARNING"):
                 self.assertIsNone(monitor().get([DEVICE])["devices"][0]["availability"]["percent"])
+
+
+class ProblemHistoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "uptime-history.json"
+        self.path.write_text('{"devices": {}}')
+        self.clock, self.wall_offset = 0, DAY
+        self.device = DEVICE
+        self.health = Mock(return_value=False)
+        self.fetch = Mock()
+        self.report()
+        self.start()
+
+    def start(self):
+        self.monitor = dashboard.DeviceMonitor(fetch=self.fetch, health=self.health, now=lambda: self.clock,
+                                               history_path=self.path, wall=lambda: self.clock + self.wall_offset)
+        self.monitor.load_history()
+        self.monitor._pool = ManualPool()
+        self.monitor.get([self.device])
+
+    def restart(self, away=0):
+        self.monitor.save_history()
+        self.clock += away
+        self.start()
+
+    def report(self, **stats):
+        self.fetch.side_effect = None
+        self.fetch.return_value = {"online": True, "containers": [], "services": [], "drives": [], **stats}
+
+    def service(self, state="failed", name="web"):
+        self.report(services=[{"name": name, "state": state}])
+
+    def disk(self, usage):
+        self.report(drives=[{"name": "sda", "mount": "/data", "usage": usage}])
+
+    def fail(self, reachable=False):
+        self.fetch.side_effect = OSError("http://pc.example secret")
+        self.health.return_value = reachable
+
+    def run_for(self, seconds, step=1):
+        for _ in range(0, seconds, step):
+            self.monitor.run_due()
+            self.monitor._pool.finish()
+            self.clock += step
+
+    def problems(self):
+        """Listed problems with times as seconds since the test began."""
+        def seconds(value):
+            return value and int(dashboard.datetime.fromisoformat(value).timestamp()) - DAY
+        times = ("start", "end", "lastSeenAt", "goneAt")
+        return [{key: seconds(value) if key in times else value for key, value in problem.items()}
+                for problem in self.monitor.get_problems([self.device])["problems"]]
+
+    def only(self, *fields):
+        problem, = self.problems()
+        return tuple(problem[field] for field in fields)
+
+    def test_problem_opens_and_closes_with_the_checks_that_saw_it(self):
+        self.run_for(100)
+        self.service()
+        self.run_for(200)
+        self.assertEqual(self.problems(), [{
+            "device": "pc", "kind": "service", "subject": "web", "severity": "warning", "detail": "failed",
+            "state": "ongoing", "start": 100, "end": None, "lastSeenAt": 290, "goneAt": None}])
+        self.report()
+        self.run_for(100)
+        self.assertEqual(self.only("state", "start", "end", "lastSeenAt", "goneAt"), ("ended", 100, 300, 290, 300))
+        self.disk(85)
+        self.run_for(200)
+        self.assertEqual([problem["kind"] for problem in self.problems()], ["disk_usage", "service"])
+
+    def test_device_down_is_listed_at_once_and_leaves_inner_problems_unknown(self):
+        self.service()
+        self.run_for(200)
+        self.fail()
+        self.run_for(5)
+        self.assertEqual(self.only("kind", "state"), ("service", "unknown"))
+        self.run_for(300)
+        down, service = self.problems()
+        self.assertEqual((down["kind"], down["subject"], down["severity"], down["state"], down["start"]),
+                         ("device", None, "critical", "ongoing", 210))
+        self.assertEqual((service["state"], service["end"], service["lastSeenAt"]), ("unknown", None, 190))
+        # A health answer ends the outage but says nothing about the service.
+        self.health.return_value = True
+        self.run_for(100)
+        down, service = self.problems()
+        self.assertEqual((down["state"], service["state"]), ("ended", "unknown"))
+        self.assertEqual(down["end"], down["goneAt"])
+        self.service()
+        self.run_for(20)
+        self.assertEqual([(p["kind"], p["state"], p["start"]) for p in self.problems()],
+                         [("device", "ended", 210), ("service", "ongoing", 0)])
+
+    def test_stale_device_is_not_a_problem(self):
+        self.run_for(20)
+        self.fail()
+        self.run_for(9)
+        self.health.return_value = True
+        self.run_for(600)
+        self.assertEqual(self.monitor.get([DEVICE])["devices"][0]["status"], "stale")
+        self.assertEqual(self.problems(), [])
+
+    def test_problem_gone_after_a_gap_has_no_end_time(self):
+        self.service()
+        self.run_for(200)
+        self.fail(reachable=True)
+        self.run_for(600)
+        self.report()
+        self.run_for(20)
+        state, end, seen, gone = self.only("state", "end", "lastSeenAt", "goneAt")
+        self.assertEqual((state, end, seen), ("ended", None, 190))
+        self.assertGreaterEqual(gone, 800)
+
+    def test_restart_keeps_one_interval_and_never_invents_an_end(self):
+        self.service()
+        self.run_for(200)
+        self.restart(away=3600)
+        self.assertEqual(self.only("state", "start", "lastSeenAt"), ("unknown", 0, 190))
+        self.run_for(10)
+        self.assertEqual(self.only("state", "start", "lastSeenAt"), ("ongoing", 0, 3800))
+        self.report()
+        self.restart(away=3600)
+        self.run_for(10)
+        self.assertEqual(self.only("state", "end", "lastSeenAt", "goneAt"), ("ended", None, 3800, 7410))
+
+    def test_unreadable_parts_of_the_telemetry_do_not_close_problems(self):
+        broken = {"containers": [{"name": "media", "state": "exited"}], "services": [{"name": "web", "state": "failed"}],
+                  "drives": [{"name": "sda", "health": "failing", "usage": 95}],
+                  "btrfs": [{"mount": "/", "status": "errors", "total_errors": 2}]}
+        def states():
+            return {problem["kind"]: problem["state"] for problem in self.problems()}
+        self.report(**broken)
+        self.run_for(200)
+        inner = ("container", "drive_health", "disk_usage", "btrfs")
+        self.assertEqual(states(), dict.fromkeys((*inner, "service"), "ongoing"))
+        for drives, btrfs in (([], None), ([{"name": "sda", "health": "unavailable", "usage": None}],
+                                           [{"mount": "/", "status": "unavailable", "total_errors": None}])):
+            self.report(docker_status="error", error="secret", drives=drives, btrfs=btrfs)
+            self.run_for(200)
+            self.assertEqual(states(), {**dict.fromkeys(inner, "unknown"), "service": "ended", "docker": "ongoing"})
+        self.assertNotIn("secret", json.dumps(self.problems()))
+        self.report(drives=[{"name": "sda", "health": "healthy", "usage": 10}],
+                    btrfs=[{"mount": "/", "status": "ok", "total_errors": 0}])
+        self.run_for(20)
+        self.assertEqual(set(states().values()), {"ended"})
+
+    def test_offline_hours_are_unobserved(self):
+        real, self.device = dashboard.datetime, {**DEVICE, "offlineHours": "23:00-09:00"}
+        def run_at(hour, seconds):
+            fake = Mock(now=lambda tz=None: real(2026, 12, 15, hour, tzinfo=tz), fromtimestamp=real.fromtimestamp,
+                        fromisoformat=real.fromisoformat)
+            with patch.object(dashboard, "datetime", fake):
+                self.monitor.get([self.device])
+                self.run_for(seconds)
+        self.service()
+        run_at(22, 200)
+        self.fail()
+        run_at(3, 600)
+        self.assertEqual(self.only("kind", "state", "lastSeenAt"), ("service", "unknown", 190))
+        self.report()
+        self.health.return_value = True
+        run_at(3, 60)
+        self.assertEqual(self.only("state"), ("unknown",))
+        run_at(12, 60)
+        self.assertEqual(self.only("kind", "state", "end"), ("service", "ended", None))
+
+    def test_removed_device_loses_its_problems_and_late_checks_are_ignored(self):
+        self.service()
+        self.run_for(201)
+        self.clock += 10
+        self.monitor.run_due()
+        self.assertEqual(self.monitor.get_problems([])["problems"], [])
+        self.monitor._pool.finish()
+        self.monitor.save_history()
+        self.assertEqual(json.loads(self.path.read_text())["problems"], {})
+        self.assertEqual(self.problems(), [])
+
+    def test_clock_stepping_back_keeps_recording_and_interval_lengths(self):
+        self.service()
+        self.run_for(200)
+        self.report()
+        self.run_for(400)
+        self.disk(85)
+        self.run_for(200)
+        self.wall_offset -= 3600
+        self.assertTrue(all(problem["start"] <= self.clock - 3600 for problem in self.problems()))
+        self.run_for(10)
+        disk, service = self.problems()
+        self.assertEqual((disk["state"], disk["lastSeenAt"] - disk["start"]), ("ongoing", 190))
+        self.assertEqual((service["state"], service["end"] - service["start"]), ("ended", 200))
+        self.disk(10)
+        self.run_for(20)
+        self.assertEqual(self.problems()[0]["end"], self.clock - 3600 - 20)
+        # A step back during a gap hides how long the gap was, so there is no end to claim.
+        self.disk(85)
+        self.run_for(200)
+        self.wall_offset -= 3600
+        self.disk(10)
+        self.run_for(20)
+        self.assertEqual((self.problems()[0]["state"], self.problems()[0]["end"]), ("ended", None))
+
+    def test_short_problems_stay_out_and_repeats_join_up(self):
+        for state in ("exited", "running"):
+            self.report(containers=[{"name": "media", "state": state, "health": "starting"}])
+            self.run_for(40)
+        self.report()
+        self.run_for(400)
+        self.assertEqual(self.problems(), [])
+        # A crash loop never fails for long at once, yet it is one lasting problem.
+        for _ in range(10):
+            self.service()
+            self.run_for(20)
+            self.report()
+            self.run_for(20)
+        self.assertEqual(self.only("state", "start"), ("ended", 480))
+        self.assertEqual(self.only("end"), (860,))
+
+    def test_disk_getting_worse_is_one_problem_at_its_worst(self):
+        for usage in (85, 95, 85):
+            self.disk(usage)
+            self.run_for(200)
+        self.assertEqual(self.only("kind", "subject", "severity", "detail", "state", "start"),
+                         ("disk_usage", "sda", "critical", "95% used on /data", "ongoing", 0))
+
+    def test_flapping_is_capped_and_finished_problems_expire(self):
+        for _ in range(dashboard.PROBLEM_MAX_RECORDS + 20):
+            self.service()
+            self.run_for(200, step=50)
+            self.report()
+            self.run_for(400, step=50)
+        problems = self.problems()
+        self.assertEqual(len(problems), dashboard.PROBLEM_MAX_RECORDS)
+        self.assertEqual(problems[0]["start"], self.clock - 600)
+        self.clock += dashboard.PROBLEM_WINDOW_SECONDS
+        self.run_for(10)
+        self.assertEqual(self.problems(), [])
+
+    def test_untrusted_subjects_are_bounded(self):
+        self.service()
+        self.run_for(200)
+        for batch in range(10):
+            self.report(services=[{"name": "web", "state": "failed"}],
+                        containers=[{"name": f"{batch}-{n}" + "x" * 1000, "state": "y" * 1000} for n in range(2000)])
+            self.run_for(10)
+        self.assertLessEqual(len(self.monitor._problems["pc"]), dashboard.PROBLEM_MAX_RECORDS)
+        self.assertEqual(self.problems()[-1]["subject"], "web")
+        self.run_for(200)
+        problems = self.problems()
+        self.assertEqual(len(problems), dashboard.PROBLEM_MAX_ONGOING_PER_KIND + 1)
+        self.assertLessEqual(max(len(problem[key]) for problem in problems for key in ("subject", "detail")),
+                             dashboard.PROBLEM_TEXT_MAX)
+
+    def test_old_and_damaged_files_load_what_is_valid(self):
+        spans = [[DAY - 1000, DAY - 500, True], [DAY - 500, DAY - 400, False]]
+        record = {"kind": "service", "subject": "web", "severity": "warning", "detail": "failed",
+                  "start": DAY - 900, "seen": DAY - 600, "gone": DAY - 590, "end": DAY - 590}
+        def load(saved):
+            self.path.write_text(json.dumps(saved))
+            self.start()
+            return self.monitor.get([DEVICE])["devices"][0]["availability"]["percent"], len(self.problems())
+        with self.assertNoLogs(dashboard.LOGGER, "WARNING"):
+            self.assertEqual(load({"devices": {"pc": spans}}), (83.3, 0))
+            self.assertEqual(load({"devices": {"pc": spans}, "problems": {"pc": [record]}}), (83.3, 1))
+        for bad in (None, [], {"pc": None}, {"pc": [None]}, {"pc": [{**record, "kind": "other"}]},
+                    {"pc": [{**record, "severity": 1}]}, {"pc": [{**record, "subject": "x" * 1000}]},
+                    {"pc": [{**record, "seen": DAY - 901}]}, {"pc": [{**record, "end": DAY - 600}]},
+                    {"pc": [{**record, "gone": DAY * 9, "end": None}]}, {"pc": [{**record, "start": 10 ** 400}]},
+                    {"pc": [record] * (dashboard.PROBLEM_MAX_RECORDS + 1)}):
+            with self.subTest(bad=str(bad)[:80]), self.assertLogs(dashboard.LOGGER, "WARNING"):
+                self.assertEqual(load({"devices": {"pc": spans}, "problems": bad}), (83.3, 0))
+        with self.assertLogs(dashboard.LOGGER, "WARNING"):
+            self.assertEqual(load({"devices": None, "problems": {"pc": [record]}}), (None, 1))
+        self.path.write_text("{broken")
+        with self.assertLogs(dashboard.LOGGER, "WARNING"):
+            self.start()
+        self.assertEqual(self.problems(), [])
 
 
 class HealthTests(unittest.TestCase):
