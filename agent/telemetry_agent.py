@@ -454,7 +454,7 @@ def _is_boot_mount(mount):
 def block_devices():
     """Return lsblk's device tree, reused for ``LSBLK_INTERVAL_SECONDS``.
 
-    A failed lsblk returns [] and is not cached, so the next round retries.
+    A failed lsblk returns None and is not cached, so the next round retries.
     Usage and SMART health are read fresh by the caller on their own schedules.
     """
     global _LSBLK_CACHE
@@ -469,27 +469,41 @@ def block_devices():
         )
         payload = json.loads(result.stdout)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
-        return []
-    if not isinstance(payload, dict):
-        return []
-    _LSBLK_CACHE = (now, payload.get("blockdevices", []))
-    return _LSBLK_CACHE[1]
+        return None
+    devices = payload.get("blockdevices") if isinstance(payload, dict) else None
+    if not isinstance(devices, list) or (result.returncode and not devices):
+        return None
+    _LSBLK_CACHE = (now, devices)
+    return devices
+
+
+def root_filesystem_drive():
+    """Describe the root filesystem as a drive, for hosts whose disks lsblk cannot list."""
+    disk = shutil.disk_usage("/")
+    usage = disk_usage_percent(disk)
+    return {
+        "name": "Root filesystem", "device": "/", "model": "",
+        "capacity": decimal_capacity(disk.total), "size_bytes": disk.total,
+        "mount": "/", "used_bytes": disk.used,
+        "usage": usage, "usage_status": disk_usage_status(usage),
+        "health": "unavailable", "primary": True,
+    }
 
 
 def storage_details():
-    """Return physical disks, with the root filesystem's disk listed first."""
+    """Return physical disks, with the root filesystem's disk listed first.
+
+    A host without lsblk or physical disks (a container, for example) reports
+    its root filesystem instead. A failed lsblk reports no drives, so a brief
+    failure does not swap the drive list.
+    """
     if not shutil.which("lsblk"):
-        disk = shutil.disk_usage("/")
-        usage = disk_usage_percent(disk)
-        return [{
-            "name": "Root filesystem", "device": "/", "model": "",
-            "capacity": decimal_capacity(disk.total), "size_bytes": disk.total,
-            "mount": "/", "used_bytes": disk.used,
-            "usage": usage, "usage_status": disk_usage_status(usage),
-            "health": "unavailable", "primary": True,
-        }]
+        return [root_filesystem_drive()]
+    devices = block_devices()
+    if devices is None:
+        return []
     candidate_drives = []
-    for disk in block_devices():
+    for disk in devices:
         if disk.get("type") != "disk" or disk.get("name", "").startswith(("/dev/loop", "/dev/zram")):
             continue
         descendants = list(_walk_devices(disk.get("children", [])))
@@ -505,6 +519,8 @@ def storage_details():
             "mount": "/" if "/" in mountpoints else (mountpoints[0] if mountpoints else None),
             "primary": "/" in mountpoints, "mountpoints": mountpoints,
         })
+    if not candidate_drives:
+        return [root_filesystem_drive()]
     health = collect_drive_health(candidate_drives)
     for candidate in candidate_drives:
         measured = []

@@ -188,7 +188,7 @@ class StorageTests(unittest.TestCase):
     @patch.object(telemetry_agent.subprocess, "run")
     def test_failed_lsblk_reports_no_drives_and_is_retried(self, run, _which, _usage, _health):
         for failure in (subprocess.TimeoutExpired(["lsblk"], 4), OSError("gone"), Completed("not json", 1),
-                        Completed("[]", 0)):
+                        Completed("[]", 0), Completed('{"blockdevices": []}', 1)):
             with self.subTest(failure=failure):
                 run.side_effect = failure if isinstance(failure, Exception) else None
                 run.return_value = failure
@@ -198,6 +198,17 @@ class StorageTests(unittest.TestCase):
             {"name": "/dev/sda", "type": "disk", "size": 128_000_000_000, "mountpoints": ["/"]},
         ]}), 0)
         self.assertEqual([drive["name"] for drive in telemetry_agent.storage_details()], ["sda"])
+
+    @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 40, 60))
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_host_without_physical_disks_reports_its_root_filesystem(self, run, _which, _usage):
+        for devices in ([], [{"name": "/dev/loop0", "type": "loop"}, {"name": "/dev/zram0", "type": "disk"}]):
+            with self.subTest(devices=devices):
+                telemetry_agent._LSBLK_CACHE = None
+                run.return_value = Completed(json.dumps({"blockdevices": devices}), 0)
+                drive, = telemetry_agent.storage_details()
+                self.assertEqual((drive["mount"], drive["usage"], drive["primary"]), ("/", 40, True))
 
     @patch.object(telemetry_agent, "drive_health", return_value="healthy")
     @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 10, 90))
