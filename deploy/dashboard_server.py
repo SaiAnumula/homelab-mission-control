@@ -257,18 +257,81 @@ def btrfs_mount_errors(entry):
     return isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0
 
 
-def telemetry_status(stats):
+PROBLEM_TEXT_MAX = 128
+
+
+def problem_text(value):
+    """Bound untrusted agent text kept in the problem history."""
+    return (value or "unknown")[:PROBLEM_TEXT_MAX]
+
+
+def drive_subject(drive):
+    # A disk's shown mount changes with whichever partition is fullest; its name does not.
+    return problem_text(drive.get("name") or drive.get("device") or drive.get("mount"))
+
+
+def telemetry_problems(stats):
+    """Return every reason a device is not UP, as {(kind, subject): (severity, detail)}."""
     if not stats.get("online"):
+        return {("device", ""): ("critical", "Not answering")}
+    problems = {}
+
+    def add(kind, subject, severity, detail):
+        # Clipped or repeated names can collide; keep the worst reading.
+        if problems.get((kind, subject), ("",))[0] != "critical":
+            problems[kind, subject] = severity, problem_text(detail)
+
+    if stats.get("docker_status") == "error":
+        add("docker", "", "warning", "Docker status check failed")
+    elif stats.get("error"):
+        add("agent", "", "warning", "Agent reported an error")
+    for drive in stats.get("drives", []):
+        if drive.get("health") in ("warning", "failing"):
+            add("drive_health", drive_subject(drive), "critical" if drive["health"] == "failing" else "warning",
+                drive["health"])
+        pressure = drive_usage_status(drive)
+        if pressure in ("warning", "critical"):
+            usage = drive.get("usage")
+            measured = isinstance(usage, (int, float)) and not isinstance(usage, bool)
+            detail = f"{usage}% used" if measured else f"{pressure} usage"
+            add("disk_usage", drive_subject(drive), pressure,
+                f"{detail} on {drive['mount']}" if drive.get("mount") else detail)
+    for entry in stats.get("btrfs") or []:
+        if btrfs_mount_errors(entry):
+            add("btrfs", problem_text(entry.get("mount")), "warning", "Device error counters above zero")
+    for service in stats.get("services", []):
+        if service.get("state") != "active":
+            add("service", problem_text(service.get("id") or service.get("name")), "warning", service.get("state"))
+    for container in stats.get("containers", []):
+        if container.get("state") != "running" or container.get("health") in ("unhealthy", "starting"):
+            add("container", problem_text(container.get("name")), "warning",
+                container["health"] if container.get("state") == "running" else container.get("state"))
+    return problems
+
+
+def problem_cleared(stats, kind, subject):
+    """Whether online telemetry that lacks a problem shows it fixed, rather than failing to report on it."""
+    if kind == "drive_health":
+        return any(drive.get("health") not in (None, "unavailable")
+                   for drive in stats.get("drives", []) if drive_subject(drive) == subject)
+    if kind == "disk_usage":
+        return any(drive_usage_status(drive) for drive in stats.get("drives", []) if drive_subject(drive) == subject)
+    if kind == "btrfs":
+        return any(entry.get("errors") or entry.get("total_errors") is not None
+                   for entry in stats.get("btrfs") or [] if problem_text(entry.get("mount")) == subject)
+    if kind == "container":
+        # A failed Docker check sends an empty container list.
+        return "containers" in stats and stats.get("docker_status") != "error" and not stats.get("error")
+    if kind == "service":
+        return "services" in stats
+    return True
+
+
+def telemetry_status(stats):
+    problems = telemetry_problems(stats)
+    if ("device", "") in problems:
         return "down"
-    degraded = bool(stats.get("error")) or stats.get("docker_status") == "error" or any(
-        service.get("state") != "active" for service in stats.get("services", [])
-    ) or any(
-        container.get("state") != "running" or container.get("health") in ("unhealthy", "starting")
-        for container in stats.get("containers", [])
-    ) or any(drive.get("health") in ("warning", "failing") for drive in stats.get("drives", [])
-    ) or any(drive_usage_status(drive) in ("warning", "critical") for drive in stats.get("drives", [])
-    ) or any(btrfs_mount_errors(entry) for entry in stats.get("btrfs") or [])
-    return "degraded" if degraded else "up"
+    return "degraded" if problems else "up"
 
 
 UPTIME_WINDOW_SECONDS = 24 * 3600
