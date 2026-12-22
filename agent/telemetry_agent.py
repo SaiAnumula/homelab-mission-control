@@ -110,7 +110,7 @@ AGENT_HASH = code_hash()
 
 def read(path, default=""):
     try:
-        return Path(path).read_text().strip()
+        return Path(path).read_text(errors="replace").strip()
     except (OSError, PermissionError):
         return default
 
@@ -214,7 +214,7 @@ def nvidia_smi():
         result = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total",
              "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=3,
+            capture_output=True, text=True, errors="replace", timeout=3,
         )
     except (OSError, subprocess.TimeoutExpired):
         return {}
@@ -250,7 +250,7 @@ def gpu_metrics(nvidia=None):
     load = None
     for metric in Path("/sys/class/drm").glob("card[0-9]*/device/gpu_busy_percent"):
         try:
-            load = round(float(metric.read_text().strip()))
+            load = round(float(metric.read_text(errors="replace").strip()))
             break
         except OSError as error:
             if getattr(error, "errno", None) == errno.EBUSY:
@@ -264,8 +264,8 @@ def gpu_metrics(nvidia=None):
         total_p = card / "mem_info_vram_total"
         if used_p.exists() and total_p.exists():
             try:
-                card_used = int(used_p.read_text().strip())
-                card_total = int(total_p.read_text().strip())
+                card_used = int(used_p.read_text(errors="replace").strip())
+                card_total = int(total_p.read_text(errors="replace").strip())
             except (OSError, ValueError):
                 continue
             if card_total > 0:
@@ -291,7 +291,7 @@ def pci_gpu_name():
     """
     if not shutil.which("lspci"):
         return None
-    result = subprocess.run(["lspci", "-nn"], capture_output=True, text=True, timeout=3)
+    result = subprocess.run(["lspci", "-nn"], capture_output=True, text=True, errors="replace", timeout=3)
     for line in result.stdout.splitlines():
         if "VGA compatible controller" in line or "3D controller" in line:
             return clean_gpu_name(line)
@@ -336,7 +336,7 @@ def drive_health(path):
     if os.environ.get("MISSION_CONTROL_SMARTCTL_SUDO", "").lower() in ("1", "true", "yes"):
         command = ["sudo", "-n", *command]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=4)
+        result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=4)
         payload = json.loads(result.stdout or "{}")
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(f"SMART health check timed out for {path}") from error
@@ -452,7 +452,7 @@ def block_devices():
         result = subprocess.run(
             ["lsblk", "--json", "--bytes", "--paths", "--output",
              "NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL,TRAN"],
-            capture_output=True, text=True, timeout=4,
+            capture_output=True, text=True, errors="replace", timeout=4,
         )
         payload = json.loads(result.stdout)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
@@ -631,7 +631,7 @@ def _load_btrfs_state():
         return _BTRFS_STATE
     state = {}
     try:
-        raw = json.loads(_btrfs_state_path().read_text())
+        raw = json.loads(_btrfs_state_path().read_text(errors="replace"))
         if isinstance(raw, dict):
             state = raw
     except (OSError, json.JSONDecodeError, ValueError):
@@ -694,7 +694,7 @@ def _btrfs_journal_errors():
                     "-g", BTRFS_JOURNAL_PATTERN, "-n", str(BTRFS_JOURNAL_LIMIT),
                     "--output=json", "--output-fields=MESSAGE",
                 ],
-                capture_output=True, text=True, timeout=2,
+                capture_output=True, text=True, errors="replace", timeout=2,
             )
             if result.returncode == 0:
                 errors = parse_btrfs_journal(result.stdout)
@@ -814,7 +814,7 @@ def btrfs_device_stats():
         try:
             result = subprocess.run(
                 [binary, "device", "stats", mount],
-                capture_output=True, text=True, timeout=3,
+                capture_output=True, text=True, errors="replace", timeout=3,
             )
             if result.returncode:
                 return None
@@ -842,7 +842,7 @@ def _sysfs_degrees(path):
     """Read a sysfs temperature (millidegrees, or degrees on some drivers) as
     whole degrees Celsius, or None when unreadable or implausible."""
     try:
-        raw = path.read_text().strip()
+        raw = path.read_text(errors="replace").strip()
     except OSError:
         return None
     if not raw.lstrip("-").isdigit():
@@ -864,7 +864,7 @@ def temperature_sensors():
     for zone in sorted(Path("/sys/class/thermal").glob("thermal_zone*")):
         type_path = zone / "type"
         try:
-            z_type = type_path.read_text().strip().lower() if type_path.exists() else ""
+            z_type = type_path.read_text(errors="replace").strip().lower() if type_path.exists() else ""
         except OSError:
             continue
         cpu_like = any(k in z_type for k in ("pkg", "core", "cpu", "k10", "soc"))
@@ -958,7 +958,7 @@ def monitored_services():
         try:
             result = subprocess.run(
                 ["systemctl", "show", "--property=LoadState,ActiveState,SubState,Description", "--", name],
-                capture_output=True, text=True, timeout=3,
+                capture_output=True, text=True, errors="replace", timeout=3,
             )
             if result.returncode:
                 return fallback

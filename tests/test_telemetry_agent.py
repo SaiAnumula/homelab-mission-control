@@ -199,6 +199,19 @@ class StorageTests(unittest.TestCase):
         ]}), 0)
         self.assertEqual([drive["name"] for drive in telemetry_agent.storage_details()], ["sda"])
 
+    @patch.object(telemetry_agent, "drive_health", return_value="healthy")
+    @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 10, 90))
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    def test_invalid_utf8_in_command_output_keeps_the_drive(self, _which, _usage, _health):
+        raw = (b'{"blockdevices": [{"name": "/dev/sda", "type": "disk", "size": 1000, '
+               b'"model": "Disk\xff", "mountpoints": ["/"]}]}')
+
+        def run(_command, **kwargs):
+            return Completed(raw.decode("utf-8", kwargs.get("errors") or "strict"), 0)
+
+        with patch.object(telemetry_agent.subprocess, "run", side_effect=run):
+            self.assertEqual([drive["model"] for drive in telemetry_agent.storage_details()], ["Disk\ufffd"])
+
     @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100_000_000_000, 90_000_000_000, 10_000_000_000))
     @patch.object(telemetry_agent.shutil, "which", return_value=None)
     def test_lsblk_fallback_drive_still_carries_usage_status(self, _which, _usage):
@@ -763,6 +776,14 @@ class ThermalAndGpuTests(unittest.TestCase):
                 telemetry_agent.temperature_sensors.cache_clear()
                 with patch.object(telemetry_agent.Path, "glob", side_effect=[zones, [hwmon]]):
                     self.assertEqual(telemetry_agent.system_temperature(), expected)
+
+    def test_invalid_utf8_in_a_sensor_file_reads_as_unknown(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sensor = Path(folder, "temp")
+            sensor.write_bytes(b"\xff\n")
+            with patch.object(telemetry_agent, "temperature_sensors", return_value=(sensor,)):
+                self.assertIsNone(telemetry_agent.system_temperature())
+            self.assertEqual(telemetry_agent.read(sensor), "\ufffd")
 
     @patch.object(telemetry_agent, "nvidia_smi", return_value={})
     @patch.object(telemetry_agent, "gpu_metrics", return_value=(None, None, None))
