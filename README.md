@@ -170,7 +170,7 @@ The server saves the history to `uptime-history.json` in the same directory as t
 - STALE is not a problem, and the server records nothing during `offlineHours`.
 - The server keeps at most 300 entries per device and drops the oldest finished ones first. It tracks at most 50 ongoing problems of each kind per device. It cuts names and details at 128 characters and doesn't store the text of an agent's own error message.
 
-The page loads the list when it opens and every 60 seconds while its tab is visible. If that fails, the timeline says so and the rest of the dashboard carries on. The timeline starts with up to three problems from today and yesterday, and **Show all** opens the rest. The Focus layout also lists the selected device's own problems.
+The page loads the list when it opens and every 60 seconds while its tab is visible. If that fails, the timeline says so and the rest of the dashboard carries on. The timeline starts with up to three problems, ones still going first and then ones from today and yesterday, and **Show all** opens the rest. The Focus layout also lists the selected device's own problems.
 
 ### Browser polling
 

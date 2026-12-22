@@ -25,14 +25,19 @@ export function validateProblems(data) {
   return data
 }
 
-/** What was wrong, in plain words. Present tense only while the server still sees it. */
-export function describeProblem({ kind, subject, detail, state }) {
+/**
+ * What was wrong, in plain words. Present tense only while the server still sees it.
+ *
+ * @param {Problem} problem
+ * @param {string} [deviceName]
+ */
+export function describeProblem({ kind, subject, detail, state }, deviceName = 'Device') {
   const ongoing = state === 'ongoing'
   const was = ongoing ? 'is' : 'was'
   const had = ongoing ? 'has' : 'had'
   const condition = detail === 'unknown' ? 'in an unknown state' : detail
   switch (kind) {
-    case 'device': return `Device ${was} not answering`
+    case 'device': return `${deviceName} ${was} not answering`
     case 'service': return `${subject} ${was} ${condition}`
     case 'container': return `Container ${subject} ${was} ${condition === 'exited' ? 'stopped' : condition}`
     case 'drive_health': return `Drive ${subject} ${detail === 'failing' ? `${was} failing` : `${had} a health warning`}`
@@ -128,7 +133,21 @@ export function groupByDay(problems, now, calendar) {
   return groups
 }
 
-/** The newest few problems that started today or yesterday. */
-export function recentProblems(problems, now, calendar) {
-  return problems.slice(0, PREVIEW_LIMIT).filter(problem => calendar.day(now) - calendar.day(Date.parse(problem.start)) <= 1)
+/**
+ * A few problems to show first, newest first. Ongoing ones take the places before finished ones,
+ * however long ago they started.
+ *
+ * @param {Problem[]} problems
+ * @param {(problem: Problem) => boolean} [isRecent]
+ */
+export function previewProblems(problems, isRecent = () => true) {
+  const ongoing = problems.filter(problem => problem.state === 'ongoing')
+  const others = problems.filter(problem => problem.state !== 'ongoing' && isRecent(problem))
+  const picked = new Set([...ongoing, ...others].slice(0, PREVIEW_LIMIT))
+  return problems.filter(problem => picked.has(problem))
+}
+
+/** Whether a problem started today or yesterday. */
+export function startedRecently(problem, now, calendar) {
+  return calendar.day(now) - calendar.day(Date.parse(problem.start)) <= 1
 }

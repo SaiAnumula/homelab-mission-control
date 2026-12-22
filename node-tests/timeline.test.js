@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  createCalendar, describeOutcome, describeProblem, formatLength, groupByDay, recentProblems, validateProblems,
+  createCalendar, describeOutcome, describeProblem, formatLength, groupByDay, previewProblems, startedRecently, validateProblems,
 } from '../src/timeline/timeline.js'
 
 const calendar = createCalendar({ locale: 'en-US', timeZone: 'America/New_York' })
@@ -33,6 +33,7 @@ test('says what was wrong in plain words', () => {
     [{ kind: 'agent', subject: null, detail: 'x', state: 'ongoing' }, 'Agent is reporting an error'],
     [{ kind: 'later', subject: 'ups', detail: 'on battery' }, 'ups: on battery'],
   ]) assert.equal(describeProblem(/** @type {any} */ (problem(overrides))), expected)
+  assert.equal(describeProblem(/** @type {any} */ (problem({ kind: 'device', subject: null })), 'Home Server'), 'Home Server was not answering')
 })
 
 test('formats elapsed time with at most two units', () => {
@@ -70,12 +71,16 @@ test('groups by local start day across midnight and clock changes', () => {
     [['Today', 1], ['Yesterday', 1]])
 })
 
-test('previews at most three problems, only from today and yesterday', () => {
+test('previews at most three problems, from today and yesterday or still ongoing', () => {
   const starts = ['2026-01-10T08:00:00Z', '2026-01-10T07:00:00Z', '2026-01-09T07:00:00Z', '2026-01-09T06:00:00Z']
   const problems = starts.map(start => problem({ start }))
-  assert.equal(recentProblems(problems, Date.parse('2026-01-10T14:00:00Z'), calendar).length, 3)
-  assert.equal(recentProblems(problems, Date.parse('2026-01-11T14:00:00Z'), calendar).length, 2)
-  assert.equal(recentProblems(problems, Date.parse('2026-01-13T14:00:00Z'), calendar).length, 0)
+  const preview = (list, now) => previewProblems(/** @type {any} */ (list), item => startedRecently(item, Date.parse(now), calendar))
+  assert.equal(preview(problems, '2026-01-10T14:00:00Z').length, 3)
+  assert.equal(preview(problems, '2026-01-11T14:00:00Z').length, 2)
+  assert.equal(preview(problems, '2026-01-13T14:00:00Z').length, 0)
+  const ongoing = problem({ start: '2026-01-05T06:00:00Z', state: 'ongoing', end: null, goneAt: null })
+  assert.deepEqual(preview([...problems, ongoing], '2026-01-10T14:00:00Z'), [problems[0], problems[1], ongoing])
+  assert.deepEqual(preview([...problems, ongoing], '2026-01-13T14:00:00Z'), [ongoing])
 })
 
 test('rejects responses the timeline cannot describe', () => {

@@ -18,7 +18,7 @@ Above the external monitor and both layouts. Wording, durations and day grouping
 
 | Element | Selector | Notes |
 |---|---|---|
-| Timeline | `section.mc-tl[aria-labelledby="mc-tl-title"]` | Up to 3 problems from today and yesterday, grouped in `.mc-tl-day` |
+| Timeline | `section.mc-tl[aria-labelledby="mc-tl-title"]` | Up to 3 problems (ongoing ones, then ones from today and yesterday), grouped in `.mc-tl-day` |
 | Entry | `li.mc-tl-entry` | Start, severity icon, `.mc-tl-what`, `.mc-tl-outcome` (`.mc-tl-open` when ongoing or unknown) |
 | Show all | `button.mc-tl-more` | Expands to a scrolling `.mc-tl-all` region |
 | Message | `.mc-tl-note[role="status"]` | Loading, no problems, failed, or a server without the endpoint |

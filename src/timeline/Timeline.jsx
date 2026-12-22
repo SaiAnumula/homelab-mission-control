@@ -1,9 +1,8 @@
 import { memo, useId, useState } from 'react'
 import { AlertTriangle, CircleAlert } from 'lucide-react'
-import { createCalendar, describeOutcome, describeProblem, groupByDay, recentProblems } from './timeline.js'
+import { createCalendar, describeOutcome, describeProblem, groupByDay, previewProblems, startedRecently } from './timeline.js'
 import './styles.css'
 
-const HOST_PREVIEW = 3
 const calendar = createCalendar()
 
 function Entry({ problem, updatedAt, name }) {
@@ -13,7 +12,7 @@ function Entry({ problem, updatedAt, name }) {
   return <li className="mc-tl-entry">
     <time dateTime={problem.start} title={new Date(problem.start).toLocaleString()}>{calendar.time(Date.parse(problem.start))}</time>
     <Icon size={14} className={critical ? 'mc-tl-critical' : 'mc-tl-warning'} role="img" aria-label={severity}/>
-    <span className="mc-tl-what">{describeProblem(problem)}{name && <> <span>on {name}</span></>}</span>
+    <span className="mc-tl-what">{describeProblem(problem, name)}{name && problem.kind !== 'device' && <> <span>on {name}</span></>}</span>
     <span className={`mc-tl-outcome${problem.state === 'ended' ? '' : ' mc-tl-open'}`}>{describeOutcome(problem, updatedAt, calendar)}</span>
   </li>
 }
@@ -32,7 +31,7 @@ function Days({ report, problems, preview, names }) {
       {groupByDay(shown, Date.now(), calendar).map(group => <div className="mc-tl-day" key={group.day}>
         <h3 className="mc-tl-date">{group.label}</h3>
         <ul>{group.problems.map(problem => <Entry key={[problem.device, problem.kind, problem.subject, problem.start].join('\n')}
-          problem={problem} updatedAt={report.updatedAt} name={names && (names[problem.device] ?? problem.device)}/>)}</ul>
+          problem={problem} updatedAt={report.updatedAt} name={names ? names[problem.device] ?? problem.device : undefined}/>)}</ul>
       </div>)}
     </div>
     {more && <button type="button" className="mc-tl-more" aria-expanded={all} aria-controls={listId} onClick={() => setAll(value => !value)}>
@@ -67,7 +66,7 @@ function TimelineSection({ state, names }) {
     <div className="mc-tl-shell">
       <p className="mc-tl-note" role="status">{note}</p>
       {state.report && problems.length > 0 && <Days report={state.report} problems={problems} names={names}
-        preview={recentProblems(problems, Date.now(), calendar)}/>}
+        preview={previewProblems(problems, problem => startedRecently(problem, Date.now(), calendar))}/>}
     </div>
   </section>
 }
@@ -85,7 +84,7 @@ function HostSection({ report, device }) {
       <h3 id="mc-tl-host-title">Problems</h3>
       <span>{problems.length ? `${problems.length} in 7 days` : 'None recorded in 7 days'}</span>
     </div>
-    {problems.length > 0 && <Days report={report} problems={problems} preview={problems.slice(0, HOST_PREVIEW)} names={null}/>}
+    {problems.length > 0 && <Days report={report} problems={problems} preview={previewProblems(problems)} names={null}/>}
   </section>
 }
 
