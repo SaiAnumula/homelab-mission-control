@@ -213,8 +213,7 @@ article { grid-template-columns: minmax(0, 1fr) }
 .core-bar i {
   position: absolute;
   inset: 0;
-  /* Stops sit on the utilization thresholds in src/severity.js: orange at 80%, red at 95%. */
-  background: linear-gradient(90deg, var(--blue) 0 70%, var(--mc-warn) 80% 90%, var(--mc-danger) 95%);
+  background: linear-gradient(90deg, var(--blue) 0 calc(var(--warn) - 10%), var(--mc-warn) var(--warn), var(--mc-danger) var(--danger));
   transition: clip-path .4s ease;
 }
 .resources, .inventory { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -381,7 +380,7 @@ td .meter { flex: 1; height: 4px; margin-left: 10px; background: var(--mc-track-
 :root[data-look="clean"] h3 { color: var(--text); font-weight: 600 }
 :root[data-look="clean"] kbd { border-radius: 4px }
 
-/* Reading severity (src/severity.js): orange from the warn threshold, red from danger.
+/* Reading severity (src/thresholds.js): orange from the warn threshold, red from danger.
    :root[data-look] matches the Clean overrides above, so these win by order in both looks.
    The value's meter and chart are siblings of its .reading, so they follow it. */
 :root[data-look] [data-severity="warn"],

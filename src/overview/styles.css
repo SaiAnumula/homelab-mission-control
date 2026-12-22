@@ -359,7 +359,7 @@ progress.warning, .warn progress { color: var(--amber); }
 :root[data-look="clean"] .io strong,
 :root[data-look="clean"] .panel summary strong { color: var(--text); font-weight: 600; }
 
-/* Reading severity (src/severity.js) swaps the host accent for orange or red on the value,
+/* Reading severity (src/thresholds.js) swaps the host accent for orange or red on the value,
    its spark, history plot and core heat. */
 .device-card [data-severity="warn"] { --accent: var(--mc-warn); }
 .device-card [data-severity="danger"] { --accent: var(--mc-danger); }
