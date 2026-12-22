@@ -30,9 +30,14 @@ export function Trace({ values = [], times, max = 100, label, large = false, sec
   const first = Math.max(0, sampleTimes.findIndex(time => time >= delayStart - span) - 1)
   const beforeValue = values[before]
   const afterValue = values[before + 1]
-  let dotStart = null
+  let dotStart = null, dotLag = 0
   if (before >= 0 && beforeValue != null && Number.isFinite(beforeValue)) {
-    if (sampleTimes[before] === delayStart) dotStart = height(beforeValue)
+    if (before === values.length - 2) {
+      // The dot rode the previous sample left while this one was late. Resume from
+      // there and catch up along the straight segment instead of jumping to the edge.
+      dotStart = height(beforeValue)
+      dotLag = (sampleTimes[before] - delayStart) * velocity
+    } else if (sampleTimes[before] === delayStart) dotStart = height(beforeValue)
     else if (afterValue != null && Number.isFinite(afterValue)) {
       const portion = (delayStart - sampleTimes[before]) / (sampleTimes[before + 1] - sampleTimes[before])
       dotStart = height(beforeValue) + portion * (height(afterValue) - height(beforeValue))
@@ -90,7 +95,10 @@ export function Trace({ values = [], times, max = 100, label, large = false, sec
       {latest && last != null && Number.isFinite(last) && <path key={tick} className={`mc-trace-dot${dotMotion}`}
         d={`M1000 ${height(last)}h0`} stroke="currentColor" vectorEffect="non-scaling-stroke"
         style={/** @type {import('react').CSSProperties} */ ({
-          '--mc-trace-dot-start': `${(dotStart ?? height(last)) - height(last)}px`,
+          '--mc-trace-dot-start-x': `${dotLag}px`,
+          '--mc-trace-dot-start-y': `${(dotStart ?? height(last)) - height(last)}px`,
+          '--mc-trace-dot-end-x': `${(LIVE_INTERVAL_MS - SCROLL_DURATION) * velocity}px`,
+          '--mc-trace-drift-duration': `${SCROLL_DURATION - LIVE_INTERVAL_MS}ms`,
           '--mc-trace-interval': `${LIVE_INTERVAL_MS}ms`,
         })} />}
     </g>
