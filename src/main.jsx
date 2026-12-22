@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Activity, ArrowDown, ArrowUp, CircleAlert, LayoutGrid, Minus, Monitor, Moon, PanelTop, RefreshCw, Settings, Sun, Terminal } from 'lucide-react'
 import './chrome.css'
@@ -9,6 +9,8 @@ import { OverviewView } from './overview/OverviewView.jsx'
 import { FocusView } from './focus/FocusView.jsx'
 import { ExternalMonitorSection } from './monitor/ExternalMonitorSection.jsx'
 import { useExternalMonitor } from './monitor/useExternalMonitor.js'
+import { Timeline } from './timeline/Timeline.jsx'
+import { useProblems } from './timeline/useProblems.js'
 import { createPoller, deviceStatus } from './polling.js'
 import { appendHistory, createLivePoller, restoreHistory, serializeHistory } from './live.js'
 import { STORAGE_KEY, applyTheme, readPreference, savePreference } from './theme.js'
@@ -215,6 +217,7 @@ function ThresholdEditor({ value, onChange }) {
 function App() {
   const [themeMode, chooseTheme] = useTheme()
   const monitor = useExternalMonitor({ fetcher })
+  const problems = useProblems({ fetcher })
   const [data, setData] = useState(/** @type {{ devices: Array<{id: string, name: string, online: boolean, checkedAt?: string}>, updatedAt?: string }} */ ({ devices: [] }))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -327,6 +330,7 @@ function App() {
       message: `${devices[index].name} moved to position ${destination + 1} of ${order.length}.`,
     })
   }
+  const names = useMemo(() => Object.fromEntries(data.devices.map(device => [device.id, device.name])), [data.devices])
   const { View } = views[view]
   const stale = Boolean(error)
   const statuses = devices.map(device => deviceStatus(device, stale))
@@ -354,7 +358,7 @@ function App() {
             : 'WAITING'}</small></b>
         </div>
         <div className="mc-actions">
-          <button type="button" className="mc-button" onClick={() => { poller.current?.refresh(); if (monitor.state.status !== 'disabled') monitor.refresh() }} disabled={loading}
+          <button type="button" className="mc-button" onClick={() => { poller.current?.refresh(); problems.refresh(); if (monitor.state.status !== 'disabled') monitor.refresh() }} disabled={loading}
             aria-label="Refresh telemetry" title="Refresh telemetry" aria-busy={loading}>
             <RefreshCw size={14} className={loading ? 'mc-spin' : ''}/>
           </button>
@@ -383,13 +387,14 @@ function App() {
       </div>
       <Incidents incidents={incidents} onReveal={id => setReveal({ id })}/>
     </header>
+    <Timeline state={problems.state} names={names}/>
     <ExternalMonitorSection monitor={monitor} devices={devices} view={view} />
     <div className="mc-rule">
       <span>{stale ? 'STALE TELEMETRY' : 'TELEMETRY'}</span><i/>
       <span>{recovery && 'RECOVERY · '}{pollDelay / 1000}S{Object.values(live).some(Boolean) && ' · LIVE 1S'}</span>
     </div>
     <ThresholdsContext value={thresholds}>
-      <View data={{ ...data, devices }} loading={loading} error={error} live={live} history={history} reveal={reveal} />
+      <View data={{ ...data, devices }} loading={loading} error={error} live={live} history={history} reveal={reveal} problems={problems.state.report} />
     </ThresholdsContext>
   </main>
 }

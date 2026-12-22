@@ -1,0 +1,83 @@
+/* Problem timeline. Shown in both layouts, so only mc- class names and --mc- variables are used. */
+
+.mc-tl { font-size: 13px; line-height: 1.45; }
+.mc-tl :is(h2, h3, p, ul) { margin: 0; }
+.mc-tl ul { padding: 0; list-style: none; }
+.mc-tl .mc-rule h2 { font: inherit; letter-spacing: inherit; }
+.mc-tl-shell {
+  border: 1px solid var(--mc-border-card);
+  border-radius: 4px;
+  background: var(--mc-surface);
+}
+.mc-tl-note { padding: 10px 16px; color: var(--mc-muted); }
+.mc-tl-note:empty { display: none; }
+.mc-tl-note:not(:empty) + .mc-tl-days:not(:empty) { border-top: 1px solid var(--mc-border-faint); }
+
+.mc-tl-day { display: grid; grid-template-columns: 104px minmax(0, 1fr); padding: 5px 16px; }
+.mc-tl-day + .mc-tl-day { border-top: 1px solid var(--mc-border-faint); }
+.mc-tl .mc-tl-day .mc-tl-date {
+  display: block;
+  padding: 5px 0;
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--mc-muted);
+}
+.mc-tl-entry {
+  display: grid;
+  grid-template-columns: 9ch 14px minmax(0, 60ch) minmax(22em, 1fr);
+  gap: 0 10px;
+  padding: 5px 0;
+}
+.mc-tl-entry time { font: inherit; color: var(--mc-muted); white-space: nowrap; }
+.mc-tl-entry svg { margin-top: 2.5px; }
+.mc-tl-critical { color: var(--mc-red); }
+.mc-tl-warning { color: var(--mc-amber); }
+.mc-tl-what { color: var(--mc-text); overflow-wrap: anywhere; }
+.mc-tl-what > span, .mc-tl-outcome { color: var(--mc-muted); }
+.mc-tl-outcome.mc-tl-open { color: var(--mc-text); font-weight: 500; }
+
+.mc-tl-all { max-height: min(60svh, 520px); overflow-y: auto; scrollbar-width: thin; }
+.mc-tl-all:focus-visible { outline: 2px solid var(--mc-cyan); outline-offset: -2px; }
+
+.mc-tl-more {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 16px;
+  font: inherit;
+  text-align: left;
+  color: var(--mc-cyan);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--mc-border-faint);
+  border-radius: 0 0 4px 4px;
+}
+.mc-tl-more:hover { background: var(--mc-hover); }
+.mc-tl-more:focus-visible { outline: 2px solid var(--mc-cyan); outline-offset: -2px; }
+
+/* The Focus panel already has padding and a heading. */
+.mc-tl-host .mc-tl-days { margin-top: 7px; }
+.mc-tl-host .mc-tl-day { padding-inline: 0; }
+.mc-tl-host .mc-tl-more { padding-inline: 0; margin-bottom: -8px; }
+
+:root[data-look="clean"] .mc-tl-shell { border-radius: 6px; }
+:root[data-look="clean"] .mc-tl-more { border-radius: 0 0 6px 6px; }
+
+@media (max-width: 760px) {
+  .mc-tl-note, .mc-tl-more { padding-inline: 12px; }
+  .mc-tl-day { grid-template-columns: minmax(0, 1fr); padding-inline: 12px; }
+  .mc-tl .mc-tl-day .mc-tl-date { padding-bottom: 0; }
+  .mc-tl-entry { grid-template-columns: 9ch 14px minmax(0, 1fr); }
+  .mc-tl-outcome { grid-column: 3; }
+}
+
+@media (pointer: coarse) {
+  .mc-tl-more { min-height: 40px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mc-tl-more { transition: transform .22s var(--mc-spring), background-color .15s; }
+  .mc-tl-more:active { transform: scale(.99); transition-duration: .08s; }
+}

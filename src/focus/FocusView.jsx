@@ -8,6 +8,7 @@ import { alertCount, hostShortcut, selectedIndex } from './focus.js'
 import { Trace } from '../Trace.jsx'
 import { Metrics, reading } from './metrics.jsx'
 import { Inventory } from './inventory.jsx'
+import { HostProblems } from '../timeline/Timeline.jsx'
 import { revealElement } from '../reveal.js'
 import { ThresholdsContext, level } from '../thresholds.js'
 
@@ -93,7 +94,7 @@ function Fleet({ hosts, index }) {
   </div>
 }
 
-function Host({ host, index }) {
+function Host({ host, index, problems }) {
   const { device, status, outdated, live } = host
   const notice = deviceNotice(device, status, 'Waiting for fresh telemetry')
   return <article role="tabpanel" id="host-panel" aria-labelledby={`host-tab-${index}`} tabIndex={0}>
@@ -118,12 +119,13 @@ function Host({ host, index }) {
       {outdated && Number.isFinite(Date.parse(device.lastGoodAt ?? '')) && ` Last telemetry ${new Date(device.lastGoodAt).toLocaleString()}`}
     </div>}
     <Metrics {...host} />
+    <HostProblems report={problems} device={device.id} />
     <Inventory device={device} />
     {device.agent_hash && <div className="agent">Agent {device.agent_hash}</div>}
   </article>
 }
 
-export function FocusView({ data, loading, error, live, history, reveal }) {
+export function FocusView({ data, loading, error, live, history, reveal, problems }) {
   const [hash, setHash] = useState(globalThis.location.hash)
   useEffect(() => {
     const change = () => setHash(globalThis.location.hash)
@@ -145,7 +147,7 @@ export function FocusView({ data, loading, error, live, history, reveal }) {
     {error && <div className="notice danger" role="alert">{error}</div>}
     {hosts.length ? <>
       <Fleet hosts={hosts} index={index} />
-      <Host key={hosts[index].device.id} host={hosts[index]} index={index} />
+      <Host key={hosts[index].device.id} host={hosts[index]} index={index} problems={problems} />
     </> : !error && <div className="empty" role="status">
       {loading ? 'Establishing telemetry link…' : 'No hosts configured. Add a device to your local configuration.'}
     </div>}
