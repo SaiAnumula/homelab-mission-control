@@ -430,6 +430,12 @@ def problem_listed(record):
     return record["kind"] == "device" or record["seen"] - record["start"] >= PROBLEM_CONFIRM_SECONDS
 
 
+def usage_percent(detail):
+    """The percentage a disk usage detail starts with, or 0 for any other detail."""
+    match = re.match(r"(\d+(?:\.\d+)?)% used", detail)
+    return float(match[1]) if match else 0
+
+
 def problem_last(record):
     return record["seen"] if record["gone"] is None else record["gone"]
 
@@ -449,8 +455,12 @@ def record_problems(records, at, problems, cleared):
     def sight(record, severity, detail):
         record.update(seen=at, gone=None, end=None)
         worse = PROBLEM_SEVERITIES.index(severity) - PROBLEM_SEVERITIES.index(record["severity"])
-        if worse > 0 or worse == 0 and detail not in PASSING_STATES:
+        if worse > 0 or worse == 0 and detail not in PASSING_STATES and usage_percent(detail) >= usage_percent(record["detail"]):
             record.update(severity=severity, detail=detail)
+
+    def says_nothing(record, detail):
+        # A service whose check failed reads "unknown", which neither confirms nor clears an earlier problem.
+        return record["kind"] == "service" and detail == "unknown" and record["detail"] != "unknown"
 
     for record in records:
         key = record["kind"], record["subject"]
@@ -464,8 +474,7 @@ def record_problems(records, at, problems, cleared):
         if record["gone"] is not None:
             continue
         if key in problems:
-            # A service whose check failed reads "unknown", which neither confirms nor clears a problem.
-            if record["kind"] != "service" or problems[key][1] != "unknown" or record["detail"] == "unknown":
+            if not says_nothing(record, problems[key][1]):
                 sight(record, *problems[key])
         elif cleared(*key):
             record.update(gone=at, end=at if 0 <= unseen_for <= UPTIME_GAP_SECONDS else None)
@@ -476,7 +485,7 @@ def record_problems(records, at, problems, cleared):
         if record and record["gone"] is None or ongoing[kind] >= PROBLEM_MAX_ONGOING_PER_KIND:
             continue
         ongoing[kind] += 1
-        if record and at - record["gone"] <= PROBLEM_REOPEN_SECONDS:
+        if record and at - record["gone"] <= PROBLEM_REOPEN_SECONDS and not says_nothing(record, detail):
             sight(record, severity, detail)
         else:
             records.append({"kind": kind, "subject": subject, "severity": severity, "detail": detail,
