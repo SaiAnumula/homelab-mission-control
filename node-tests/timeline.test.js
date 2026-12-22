@@ -26,7 +26,7 @@ test('says what was wrong in plain words', () => {
     [{ kind: 'container', subject: 'redis', detail: 'exited' }, 'Container redis was stopped'],
     [{ kind: 'drive_health', subject: 'sda', detail: 'failing' }, 'Drive sda was failing'],
     [{ kind: 'drive_health', subject: 'sda', detail: 'warning', state: 'ongoing' }, 'Drive sda has a health warning'],
-    [{ kind: 'disk_usage', subject: 'sda', detail: '93% used on /data' }, 'Disk sda was 93% used on /data'],
+    [{ kind: 'disk_usage', subject: 'sda', detail: '93% used on /data' }, 'Disk sda reached 93% used on /data'],
     [{ kind: 'disk_usage', subject: 'sda', detail: 'critical usage on /data' }, 'Disk sda had critical usage on /data'],
     [{ kind: 'btrfs', subject: '/data', detail: 'x' }, 'Btrfs on /data had device errors'],
     [{ kind: 'docker', subject: null, detail: 'x' }, 'Docker status check was failing'],
@@ -43,8 +43,8 @@ test('formats elapsed time with at most two units', () => {
 })
 
 test('never presents an ongoing, unknown or unobserved end as a recovery', () => {
-  assert.equal(outcome({}), 'Recovered after 13 min')
-  assert.equal(outcome({ state: 'ongoing', end: null, goneAt: null }), 'Still going after 5 h 58 min')
+  assert.equal(outcome({}), 'Ended after 13 min')
+  assert.equal(outcome({ state: 'ongoing', end: null, goneAt: null }), 'Still going, first seen 5 h 58 min ago')
   assert.equal(outcome({ state: 'unknown', end: null, goneAt: null }), "Unknown if it's fixed. Last seen 3:14 AM")
   const unseen = (lastSeenAt, goneAt) => outcome({ end: null, lastSeenAt, goneAt })
   assert.equal(unseen('2026-01-10T03:10:00-05:00', '2026-01-10T07:40:00-05:00'), 'Ended between 3:10 and 7:40 AM')
@@ -54,8 +54,8 @@ test('never presents an ongoing, unknown or unobserved end as a recovery', () =>
 })
 
 test('counts real elapsed time and names the zones across clock changes', () => {
-  assert.equal(outcome({ start: '2026-03-08T01:30:00-05:00', end: '2026-03-08T03:30:00-04:00' }), 'Recovered after 1 h')
-  assert.equal(outcome({ start: '2026-11-01T00:30:00-04:00', end: '2026-11-01T02:30:00-05:00' }), 'Recovered after 3 h')
+  assert.equal(outcome({ start: '2026-03-08T01:30:00-05:00', end: '2026-03-08T03:30:00-04:00' }), 'Ended after 1 h')
+  assert.equal(outcome({ start: '2026-11-01T00:30:00-04:00', end: '2026-11-01T02:30:00-05:00' }), 'Ended after 3 h')
   assert.equal(outcome({ start: '2026-11-01T00:30:00-04:00', end: null, lastSeenAt: '2026-11-01T01:50:00-04:00', goneAt: '2026-11-01T01:10:00-05:00' }),
     'Ended between 1:50 AM EDT and 1:10 AM EST')
 })
