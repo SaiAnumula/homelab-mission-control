@@ -15,7 +15,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - Live view refreshed every second: per-core CPU load, CPU, memory and network history graphs, load average, and the busiest processes
 - A drive list per device with mount point, usage, and SMART health when `smartctl` is available
 - Disk pressure thresholds: a mount at 80% used warns, 90% is critical, and both mark the device DEGRADED
-- Reading colours: CPU, GPU, memory and per-core values turn orange at 80% and red at 95%, temperatures at 75 °C and 90 °C (both inclusive, set in `src/severity.js`). They are display cues, not hardware limits, and don't change device status. Network rates stay uncoloured, missing readings stay neutral, and disks keep the pressure status above
+- Reading colours: CPU, GPU, memory, per-core and temperature values turn orange above 70 and red above 85 (% or °C). Change the limits under Settings; each browser keeps its own. They are display cues, not hardware limits, and don't change device status. Network rates stay uncoloured, missing readings stay neutral, and disks keep the pressure status above
 - Btrfs device error counters (`corruption_errs` and friends) collected without root when the `btrfs` binary is available
 - AMD GPU usage and VRAM from Linux sysfs, and NVIDIA GPU usage and VRAM from `nvidia-smi`
 - Docker container state, uptime, and health status, with `NO CHECK` marking containers whose image defines no healthcheck
@@ -128,7 +128,7 @@ While a device is failing, each check first calls its `/api/health` endpoint wit
 
 Checks for one device never overlap. The server runs at most eight checks at once, so a large installation can delay checks.
 
-A reachable device shows DEGRADED instead of UP when a monitored service is inactive, a container is unhealthy or starting, a drive reports warning or failing, a mount crosses its disk pressure threshold, or a Btrfs mount reports non-zero device errors. A container without a healthcheck shows `NO CHECK` but does not degrade the device, and a Btrfs collector that cannot read its counters shows as unavailable rather than failing.
+A reachable device shows DEGRADED instead of UP when a monitored service is inactive, a container is stopped, unhealthy or starting, a drive reports warning or failing, a mount crosses its disk pressure threshold, or a Btrfs mount reports non-zero device errors. A container without a healthcheck shows `NO CHECK` but does not degrade the device, and a Btrfs collector that cannot read its counters shows as unavailable rather than failing.
 
 ### Availability history
 
@@ -342,7 +342,7 @@ sudo usermod -aG docker "$USER"
 
 Log out and back in, or restart the user manager, to apply the new group. Membership in the `docker` group is equivalent to root access, so grant it only to trusted users. On a machine without Docker, the container list is empty.
 
-A running container whose image defines no Docker `HEALTHCHECK` — Plex and Immich Redis, for example — shows `NO CHECK` with a muted marker, because Docker never verified it. Verified containers show `HEALTHY`, and only an `UNHEALTHY` or starting probe degrades the device; `NO CHECK` means unverified, not failing. A broken Docker collector degrades the card and shows a `DOCKER CHECK FAILED` row with its error instead of an empty container list.
+A running container whose image defines no Docker `HEALTHCHECK` — Plex and Immich Redis, for example — shows `NO CHECK` with a muted marker, because Docker never verified it. Verified containers show `HEALTHY`, and an `UNHEALTHY` or starting probe degrades the device, as does a container that isn't running; `NO CHECK` means unverified, not failing. A broken Docker collector degrades the card and shows a `DOCKER CHECK FAILED` row with its error instead of an empty container list.
 
 ## Systemd service monitoring
 
