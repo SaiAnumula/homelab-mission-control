@@ -361,6 +361,10 @@ td .meter { flex: 1; height: 4px; margin-left: 10px; background: var(--mc-track-
   .axis span:nth-child(even) { display: none }
 }
 
+@media (pointer: coarse) {
+  th button { min-height: 40px }
+}
+
 /* Clean look: one accent, a muted second series, no glows or accent strips, softer corners. */
 :root[data-look="clean"] :is(.temperature, .amber, .disk) { --tone: var(--mc-cyan) }
 :root[data-look="clean"] .temperature { color: var(--muted) }

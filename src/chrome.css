@@ -290,6 +290,18 @@ body { margin: 0; min-height: 100vh; background: var(--mc-bg); }
 @media (pointer: coarse) {
   .mc-actions { grid-auto-flow: column; gap: 6px; }
   .mc-actions .mc-button { width: var(--mc-row); height: var(--mc-row); }
+  .mc-toggle button { height: 40px; }
+  /* iOS zooms the page when a focused input's text is smaller than 16px. */
+  .mc-thresholds input { height: 40px; font-size: 16px; }
+}
+
+@media (pointer: coarse) and (max-width: 520px) {
+  /* The header wraps to two rows here, so the popup starts lower and needs a shorter cap. */
+  .mc-panel { max-height: calc(100dvh - 208px); }
+}
+
+@media (pointer: coarse) and (max-width: 380px) {
+  .mc-rule { gap: 6px; letter-spacing: .06em; }
 }
 
 .mc-trace-scale { transform-origin: 0 1000px; animation: mc-trace-rescale .35s ease; }
@@ -331,3 +343,8 @@ body { margin: 0; min-height: 100vh; background: var(--mc-bg); }
 }
 .mc-demo b { color: var(--mc-amber); font-weight: 500; letter-spacing: .13em; margin-right: 8px; }
 .mc-demo a { color: var(--mc-cyan); margin-left: 4px; }
+
+@media (pointer: coarse) {
+  /* Vertical padding on an inline link grows its tap area without moving the text. */
+  .mc-demo a { padding-block: 12px; }
+}

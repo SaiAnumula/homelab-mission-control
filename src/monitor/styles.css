@@ -802,6 +802,20 @@
   }
 }
 
+@media (pointer: coarse) {
+  .mc-mon-retry,
+  .mc-mon-inline-toggle,
+  .mc-mon-more-btn {
+    min-height: 40px;
+  }
+
+  /* The negative margin keeps the taller tap area from changing the row height. */
+  .mc-mon-host-link {
+    padding-block: 11px;
+    margin-block: -11px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mc-mon-retry,
   .mc-mon-incident-trigger,

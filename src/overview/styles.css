@@ -337,6 +337,12 @@ progress.warning, .warn progress { color: var(--amber); }
   .panel summary progress { display: none; }
 }
 
+@media (pointer: coarse) {
+  .kpi, .core { min-height: 40px; }
+  /* The negative margin keeps the taller tap area from pushing the chart down. */
+  details.history > summary { min-height: 40px; padding-block: 11px; margin-block: -11px 0; }
+}
+
 /* Clean look: one accent for every host, no glows or accent strips, hairline frames only.
    Inner frames go transparent rather than away, so every card keeps the same geometry as Terminal. */
 :root[data-look="clean"] .device-card { --accent: var(--mc-cyan); --send: var(--mc-accent-2); border-radius: 6px; box-shadow: none; }
