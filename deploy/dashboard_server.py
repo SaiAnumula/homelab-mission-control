@@ -29,6 +29,8 @@ DIST = Path(os.environ.get("MISSION_CONTROL_DIST", ROOT / "dist"))
 UPTIME_HISTORY = DEVICES.with_name("uptime-history.json")
 MAX_FETCH_WORKERS = 8
 AGENT_TOKEN = os.environ.get("MISSION_CONTROL_AGENT_TOKEN", "").strip()
+# Messages with this prefix reach the dashboard, so they must not quote anything the agent sent.
+INVALID_TELEMETRY = "Invalid telemetry: "
 AGENT_AUTH_ERROR = "Agent rejected the request; check MISSION_CONTROL_AGENT_TOKEN"
 LOGGER = logging.getLogger(__name__)
 def resolve_disk_thresholds(warn_raw=None, crit_raw=None, default_warn=80.0, default_crit=90.0):
@@ -178,13 +180,13 @@ def validate_stats(stats):
                              or not isinstance(stats["uptime"], (float, int))
                              or not math.isfinite(stats["uptime"])):
         raise ValueError("Invalid telemetry: uptime must be numeric")
-    for key, value in stats.get("specs", {}).items():
+    for value in stats.get("specs", {}).values():
         if value is not None and not isinstance(value, str):
-            raise ValueError(f"Invalid telemetry: specs.{key} must be a string or null")
-    for key, value in stats.get("usage", {}).items():
+            raise ValueError("Invalid telemetry: specs values must be strings or null")
+    for value in stats.get("usage", {}).values():
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float, str))
                                   or isinstance(value, (int, float)) and not math.isfinite(value)):
-            raise ValueError(f"Invalid telemetry: usage.{key} must be a finite number, string or null")
+            raise ValueError("Invalid telemetry: usage values must be finite numbers, strings or null")
     string_fields = {
         "drives": ("name", "device", "model", "capacity", "mount", "health", "usage_status"),
         "containers": ("name", "state", "status", "health"),
@@ -546,8 +548,13 @@ def read_stats(request, timeout):
     with open_endpoint(request, timeout=timeout) as response:
         body = response.read(MAX_RESPONSE_BYTES + 1)
     if len(body) > MAX_RESPONSE_BYTES:
-        raise ValueError("Telemetry response exceeds size limit")
-    return validate_stats(json.loads(body, parse_constant=reject_constant))
+        raise ValueError(f"{INVALID_TELEMETRY}response exceeds size limit")
+    try:
+        stats = json.loads(body, parse_constant=reject_constant)
+    except ValueError as error:
+        # The parser's own message can quote the response.
+        raise ValueError(f"{INVALID_TELEMETRY}response is not valid JSON") from error
+    return validate_stats(stats)
 
 
 def agent_request(url):
@@ -669,6 +676,9 @@ def fetch_device(device):
                 raise
             LOGGER.warning("Telemetry request timed out for device %r; retrying once", device.get("id"))
             stats = read_stats(request, timeout=3)
+        if not stats["online"]:
+            # Its "error" is the agent's text, not one of this server's messages.
+            return failed_device(device, "Agent reports its telemetry unavailable")
         return device_result(device, stats)
     except ValueError as error:
         return failed_device(device, error)
@@ -904,6 +914,7 @@ class DeviceMonitor:
                 result = self._fetch(entry["device"])
         except Exception:
             result = failed_device(entry["device"], "Telemetry check failed")
+        reason = (result or {}).get("error") or ""
         with self._lock:
             entry["checked_at"] = datetime.now(timezone.utc).isoformat()
             if result and result.get("online"):
@@ -912,8 +923,8 @@ class DeviceMonitor:
                 entry["recovering_since"] = None
                 entry["failed_since"] = None
                 entry["error"] = None
-            elif result and result.get("error") == AGENT_AUTH_ERROR:
-                self._mark_failed(entry, AGENT_AUTH_ERROR, reachable)
+            elif reason == AGENT_AUTH_ERROR or reason.startswith(INVALID_TELEMETRY):
+                self._mark_failed(entry, reason, reachable)
             else:
                 self._mark_failed(entry, "Telemetry delayed; device responds to health checks" if reachable
                                   else "Telemetry unavailable; checking connection", reachable)

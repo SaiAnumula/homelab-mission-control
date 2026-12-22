@@ -44,7 +44,7 @@ Each monitored Linux machine runs `agent/telemetry_agent.py` on port 4242. The d
 ## Design notes
 
 - The browser talks only to the dashboard server, which polls the agents. API responses never include agent endpoints or credentials.
-- The server treats agent output as untrusted. It caps responses at 1 MiB, marks a device DOWN when its payload has malformed fields, and doesn't let an agent override a device's configured identity.
+- The server treats agent output as untrusted. It caps responses at 1 MiB, keeps a device STALE and shows the reason when its payload is malformed, and doesn't let an agent override a device's configured identity.
 - Status separates failure modes. STALE means telemetry is failing, DOWN means health checks have failed for 10 seconds, and DEGRADED means the host answers but a service, container, drive or mount needs attention.
 - Each device has at most one check in flight, and the server runs at most eight at once. A failing device drops to one check every 15 seconds after the first 10 seconds.
 - The test suite runs offline. Python tests block sockets, DNS, port binding and subprocesses, so `npm run check` never contacts a real host.
