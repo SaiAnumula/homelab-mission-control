@@ -41,7 +41,8 @@ export function describeProblem({ kind, subject, detail, state }, deviceName = '
     case 'service': return `${subject} ${was} ${condition}`
     case 'container': return `Container ${subject} ${was} ${condition === 'exited' ? 'stopped' : condition}`
     case 'drive_health': return `Drive ${subject} ${detail === 'failing' ? `${was} failing` : `${had} a health warning`}`
-    case 'disk_usage': return `Disk ${subject} ${/^\d/.test(detail) ? was : had} ${detail}`
+    case 'disk_usage': // The server keeps the worst reading, which the disk may have dropped below since.
+      return `Disk ${subject} ${/^\d/.test(detail) ? 'reached' : had} ${detail}`
     case 'btrfs': return `Btrfs on ${subject} ${had} device errors`
     case 'docker': return `Docker status check ${ongoing ? 'is failing' : 'was failing'}`
     case 'agent': return `Agent ${was} reporting an error`
@@ -108,9 +109,9 @@ export function createCalendar({ locale, timeZone } = {}) {
 export function describeOutcome(problem, updatedAt, calendar) {
   const start = Date.parse(problem.start)
   const seen = Date.parse(problem.lastSeenAt)
-  if (problem.state === 'ongoing') return `Still going after ${formatLength(Date.parse(updatedAt) - start)}`
+  if (problem.state === 'ongoing') return `Still going, first seen ${formatLength(Date.parse(updatedAt) - start)} ago`
   if (problem.state === 'unknown') return `Unknown if it's fixed. Last seen ${calendar.moment(seen, start)}`
-  if (problem.end) return `Recovered after ${formatLength(Date.parse(problem.end) - start)}`
+  if (problem.end) return `Ended after ${formatLength(Date.parse(problem.end) - start)}`
   return `Ended between ${calendar.between(seen, Date.parse(problem.goneAt ?? ''), start)}`
 }
 

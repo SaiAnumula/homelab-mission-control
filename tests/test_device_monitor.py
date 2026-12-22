@@ -432,7 +432,7 @@ class ProblemHistoryTests(unittest.TestCase):
     def disk(self, usage):
         self.report(drives=[{"name": "sda", "mount": "/data", "usage": usage}])
 
-    def fail(self, reachable=False):
+    def lose_agent(self, reachable=False):
         self.fetch.side_effect = OSError("http://pc.example secret")
         self.health.return_value = reachable
 
@@ -471,7 +471,7 @@ class ProblemHistoryTests(unittest.TestCase):
     def test_device_down_is_listed_at_once_and_leaves_inner_problems_unknown(self):
         self.service()
         self.run_for(200)
-        self.fail()
+        self.lose_agent()
         self.run_for(5)
         self.assertEqual(self.only("kind", "state"), ("service", "unknown"))
         self.run_for(300)
@@ -492,7 +492,7 @@ class ProblemHistoryTests(unittest.TestCase):
 
     def test_stale_device_is_not_a_problem(self):
         self.run_for(20)
-        self.fail()
+        self.lose_agent()
         self.run_for(9)
         self.health.return_value = True
         self.run_for(600)
@@ -502,7 +502,7 @@ class ProblemHistoryTests(unittest.TestCase):
     def test_problem_gone_after_a_gap_has_no_end_time(self):
         self.service()
         self.run_for(200)
-        self.fail(reachable=True)
+        self.lose_agent(reachable=True)
         self.run_for(600)
         self.report()
         self.run_for(20)
@@ -553,7 +553,7 @@ class ProblemHistoryTests(unittest.TestCase):
                 self.run_for(seconds)
         self.service()
         run_at(22, 200)
-        self.fail()
+        self.lose_agent()
         run_at(3, 600)
         self.assertEqual(self.only("kind", "state", "lastSeenAt"), ("service", "unknown", 190))
         self.report()
@@ -562,6 +562,24 @@ class ProblemHistoryTests(unittest.TestCase):
         self.assertEqual(self.only("state"), ("unknown",))
         run_at(12, 60)
         self.assertEqual(self.only("kind", "state", "end"), ("service", "ended", None))
+
+    def test_failed_service_check_does_not_confirm_an_earlier_problem(self):
+        self.service()
+        self.run_for(200)
+        self.service("unknown")
+        self.run_for(200)
+        self.assertEqual(self.only("detail", "state", "lastSeenAt"), ("failed", "unknown", 190))
+        self.service("active")
+        self.run_for(20)
+        self.assertEqual(self.only("state", "end"), ("ended", None))
+
+    def test_problem_older_than_the_window_does_not_return_after_a_long_stop(self):
+        self.service()
+        self.run_for(200)
+        self.service("active")
+        self.restart(away=8 * 24 * 3600)
+        self.run_for(20)
+        self.assertEqual(self.problems(), [])
 
     def test_removed_device_loses_its_problems_and_late_checks_are_ignored(self):
         self.service()
@@ -596,7 +614,8 @@ class ProblemHistoryTests(unittest.TestCase):
         self.wall_offset -= 3600
         self.disk(10)
         self.run_for(20)
-        self.assertEqual((self.problems()[0]["state"], self.problems()[0]["end"]), ("ended", None))
+        disk = next(problem for problem in self.problems() if problem["kind"] == "disk_usage")
+        self.assertEqual((disk["state"], disk["end"]), ("ended", None))
 
     def test_short_problems_stay_out_and_repeats_join_up(self):
         for state in ("exited", "running"):
