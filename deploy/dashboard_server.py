@@ -444,7 +444,8 @@ def record_problems(records, at, problems, cleared):
     ``gone`` is the first check that found a problem fixed. ``end`` matches it only when the
     problem was seen within UPTIME_GAP_SECONDS before, and stays None when it ended unobserved.
     """
-    records = [dict(record) for record in records]
+    # An expired problem found fixed after a long stop must not come back as one that just ended.
+    records = [dict(record) for record in records if at - problem_last(record) <= PROBLEM_WINDOW_SECONDS]
     newest = {}
 
     def sight(record, severity, detail):
@@ -465,7 +466,9 @@ def record_problems(records, at, problems, cleared):
         if record["gone"] is not None:
             continue
         if key in problems:
-            sight(record, *problems[key])
+            # A service whose check failed reads "unknown", which neither confirms nor clears a problem.
+            if record["kind"] != "service" or problems[key][1] != "unknown" or record["detail"] == "unknown":
+                sight(record, *problems[key])
         elif cleared(*key):
             record.update(gone=at, end=at if 0 <= unseen_for <= UPTIME_GAP_SECONDS else None)
 
