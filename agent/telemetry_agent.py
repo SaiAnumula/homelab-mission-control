@@ -308,6 +308,8 @@ def pci_gpu_name():
     for line in result.stdout.splitlines():
         if "VGA compatible controller" in line or "3D controller" in line:
             return clean_gpu_name(line)
+    if result.returncode:
+        raise OSError(f"lspci exited with status {result.returncode}")
     return None
 
 
