@@ -594,6 +594,10 @@ class ProblemHistoryTests(unittest.TestCase):
         self.service("active")
         self.run_for(20)
         self.assertEqual(self.only("state", "end"), ("ended", None))
+        # Nor does it reopen one that was just fixed.
+        self.service("unknown")
+        self.run_for(20)
+        self.assertEqual(self.only("detail", "state"), ("failed", "ended"))
 
     def test_problem_older_than_the_window_does_not_return_after_a_long_stop(self):
         self.service()
@@ -656,11 +660,11 @@ class ProblemHistoryTests(unittest.TestCase):
         self.assertEqual(self.only("end"), (860,))
 
     def test_disk_getting_worse_is_one_problem_at_its_worst(self):
-        for usage in (85, 95, 85):
+        for usage in (85, 98, 95, 85):
             self.disk(usage)
             self.run_for(200)
         self.assertEqual(self.only("kind", "subject", "severity", "detail", "state", "start"),
-                         ("disk_usage", "sda", "critical", "95% used on /data", "ongoing", 0))
+                         ("disk_usage", "sda", "critical", "98% used on /data", "ongoing", 0))
 
     def test_flapping_is_capped_and_finished_problems_expire(self):
         for _ in range(dashboard.PROBLEM_MAX_RECORDS + 20):
