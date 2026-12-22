@@ -837,6 +837,22 @@ class ThermalAndGpuTests(unittest.TestCase):
         run.side_effect = subprocess.TimeoutExpired("nvidia-smi", 3)
         self.assertEqual(telemetry_agent.nvidia_smi(), {})
 
+    def test_unknown_vram_use_leaves_the_rest_of_the_telemetry_intact(self):
+        sample = {"at": 0.0, "cpu": {}, "processes": {}, "net": (0, 0), "disk": (0, 0)}
+        for used, percent, label in ((None, None, "24 GB"), (0, 0, "0.0 / 24 GB"), (6 * 2**30, 25, "6.0 / 24 GB")):
+            with self.subTest(used=used), \
+                    patch.object(telemetry_agent, "gpu_details", return_value=("GPU", 5, used, 24 * 2**30)), \
+                    patch.object(telemetry_agent, "gpu_metrics", return_value=(5, used, 24 * 2**30)), \
+                    patch.object(telemetry_agent, "storage_details", return_value=[]), \
+                    patch.object(telemetry_agent, "docker_installed", return_value=False), \
+                    patch.object(telemetry_agent, "monitored_services", return_value=[]), \
+                    patch.object(telemetry_agent, "btrfs_device_stats", return_value=None), \
+                    patch.object(telemetry_agent, "cpu_usage", return_value=0), \
+                    patch.object(telemetry_agent, "system_temperature", return_value=None):
+                stats = telemetry_agent.stats()
+                self.assertEqual((stats["usage"]["gpu_vram"], stats["specs"]["vram"]), (percent, label))
+                self.assertEqual(telemetry_agent.live_payload(sample, {**sample, "at": 1.0})["gpu_vram"], percent)
+
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/nvidia-smi")
     @patch.object(telemetry_agent.subprocess, "run")
     def test_gpu_metrics_skips_nvidia_smi_when_sysfs_answers(self, run, _which):
