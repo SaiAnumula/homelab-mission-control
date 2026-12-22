@@ -21,26 +21,27 @@ function shiftEpoch(epochSec, offsetSec) {
 
 /**
  * @param {Record<string, any>} monitor
- * @param {number} offsetSec
+ * @param {number} liveOffsetSec
+ * @param {number} anchorOffsetSec
  */
-function shiftMonitor(monitor, offsetSec) {
+function shiftMonitor(monitor, liveOffsetSec, anchorOffsetSec) {
   return {
     ...monitor,
     health: {
       ...monitor.health,
-      lastCompletedAt: monitor.health.lastCompletedAt + offsetSec,
-      lastWatchdogSuccessAt: shiftEpoch(monitor.health.lastWatchdogSuccessAt, offsetSec),
-      lastDiscordSuccessAt: shiftEpoch(monitor.health.lastDiscordSuccessAt, offsetSec),
+      lastCompletedAt: monitor.health.lastCompletedAt + liveOffsetSec,
+      lastWatchdogSuccessAt: shiftEpoch(monitor.health.lastWatchdogSuccessAt, liveOffsetSec),
+      lastDiscordSuccessAt: shiftEpoch(monitor.health.lastDiscordSuccessAt, anchorOffsetSec),
     },
     incidents: monitor.incidents.map((/** @type {Record<string, any>} */ incident) => ({
       ...incident,
-      startedAt: incident.startedAt + offsetSec,
-      endedAt: shiftEpoch(incident.endedAt, offsetSec),
+      startedAt: incident.startedAt + anchorOffsetSec,
+      endedAt: shiftEpoch(incident.endedAt, anchorOffsetSec),
       transitions: incident.transitions.map((/** @type {Record<string, any>} */ transition) => ({
         ...transition,
-        at: transition.at + offsetSec,
+        at: transition.at + anchorOffsetSec,
         ...(transition.unreachableSince !== undefined
-          ? { unreachableSince: transition.unreachableSince + offsetSec }
+          ? { unreachableSince: transition.unreachableSince + anchorOffsetSec }
           : {}),
       })),
     })),
@@ -54,11 +55,13 @@ function shiftMonitor(monitor, offsetSec) {
 export function createDemoFetch(url, { now = Date.now, fetcher = fetch } = {}) {
   /** @type {Promise<{ generatedAt?: number, devices: Array<Record<string, any>>, live: Array<Record<string, any>>, monitor?: Record<string, any> }> | undefined} */
   let snapshot
+  /** @type {number | undefined} */
+  let anchorOffsetSec
   let frame = 0
-  /** @param {string | URL | Request} path @param {{ signal?: AbortSignal }} [init] */
-  return async (path, init) => {
-    // The caller's timeout aborts the shared load; a failed load is retried on the next poll.
-    snapshot ??= fetcher(url, { signal: init?.signal }).then(response => {
+  /** @param {string | URL | Request} path */
+  return async (path) => {
+    // Share one load across pollers without binding it to any caller's abort signal; retry on failure.
+    snapshot ??= fetcher(url).then(response => {
       if (!response.ok) throw new Error('Demo data unavailable')
       return response.json()
     }).catch(error => { snapshot = undefined; throw error })
@@ -66,11 +69,12 @@ export function createDemoFetch(url, { now = Date.now, fetcher = fetch } = {}) {
     const nowMs = now()
     const nowSec = nowMs / 1000
     const nowIso = new Date(nowMs).toISOString()
-    const offsetSec = typeof generatedAt === 'number' && Number.isFinite(generatedAt) ? nowSec - generatedAt : 0
-    const offsetMs = offsetSec * 1000
+    const liveOffsetSec = typeof generatedAt === 'number' && Number.isFinite(generatedAt) ? nowSec - generatedAt : 0
+    anchorOffsetSec ??= liveOffsetSec
+    const anchorOffsetMs = anchorOffsetSec * 1000
     if (path === '/api/monitor') {
       if (!monitor) return new Response(null, { status: 404 })
-      return new Response(JSON.stringify(shiftMonitor(monitor, offsetSec)))
+      return new Response(JSON.stringify(shiftMonitor(monitor, liveOffsetSec, anchorOffsetSec)))
     }
     if (path === '/api/live') {
       const readings = live[frame++ % live.length] ?? {}
@@ -85,7 +89,7 @@ export function createDemoFetch(url, { now = Date.now, fetcher = fetch } = {}) {
         ...device,
         checkedAt: nowIso,
         ...(device.availability
-          ? { availability: { ...device.availability, lastDownAt: shiftIso(device.availability.lastDownAt, offsetMs) } }
+          ? { availability: { ...device.availability, lastDownAt: shiftIso(device.availability.lastDownAt, anchorOffsetMs) } }
           : {}),
       })),
       updatedAt: nowIso,

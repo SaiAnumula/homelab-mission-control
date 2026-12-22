@@ -154,14 +154,14 @@ test('HTTP errors surface server diagnostic messages and fall back on non-JSON b
   }
 })
 
-test('createDemoFetch shifts timestamps for devices, live, and monitor endpoints', async () => {
+test('createDemoFetch anchors historical timestamps while advancing live heartbeats', async () => {
   const base = 1_700_000_000
-  const nowMs = (base + 3600) * 1000
+  let nowMs = (base + 3600) * 1000
   const payload = {
     generatedAt: base,
     devices: [{
       id: 'srv', name: 'Home Server', online: true, checkedAt: new Date(base * 1000).toISOString(),
-      availability: { percent: 99.8, lastDownAt: new Date((base - 600) * 1000).toISOString() },
+      availability: { percent: 99.79, lastDownAt: new Date((base - 600) * 1000).toISOString() },
     }],
     live: [
       { srv: { cpu: 20, cores: [20], processes: [], collectedAt: new Date(base * 1000).toISOString() } },
@@ -191,8 +191,8 @@ test('createDemoFetch shifts timestamps for devices, live, and monitor endpoints
       incidents: [{
         id: 'inc-1', hostId: 'srv', startedAt: base - 600, endedAt: base - 300,
         transitions: [
-          { at: base - 600, kind: 'service_degradation', downServices: ['media'], recoveredServices: [] },
-          { at: base - 300, kind: 'recovered', downServices: [], recoveredServices: ['media'] },
+          { at: base - 600, kind: 'host_unreachable', downServices: ['agent'], recoveredServices: [], unreachableSince: base - 600 },
+          { at: base - 300, kind: 'recovered', downServices: [], recoveredServices: ['agent'], hostDowntimeSeconds: 300 },
         ],
       }],
     },
@@ -202,19 +202,33 @@ test('createDemoFetch shifts timestamps for devices, live, and monitor endpoints
     now: () => nowMs,
     fetcher: async () => { loads++; return new Response(JSON.stringify(payload)) },
   })
-  const devices = validateTelemetry(await (await demoFetch('/api/devices')).json())
-  assert.equal(devices.devices[0].checkedAt, new Date(nowMs).toISOString())
-  assert.equal(devices.devices[0].availability.lastDownAt, new Date((base + 3000) * 1000).toISOString())
+  const devices1 = validateTelemetry(await (await demoFetch('/api/devices')).json())
+  assert.equal(devices1.devices[0].checkedAt, new Date(nowMs).toISOString())
+  assert.equal(devices1.devices[0].availability.lastDownAt, new Date((base + 3000) * 1000).toISOString())
 
   const liveA = validateLiveResponse(await (await demoFetch('/api/live')).json())
+  const monitor1 = validateMonitorReport(await (await demoFetch('/api/monitor')).json())
+  assert.equal(monitor1.health.lastCompletedAt, base + 3600 - 15)
+  assert.equal(monitor1.health.lastDiscordSuccessAt, base + 3600 - 300)
+  assert.equal(monitor1.incidents[0].startedAt, base + 3600 - 600)
+  assert.equal(monitor1.incidents[0].transitions[0].unreachableSince, base + 3600 - 600)
+
+  // Advance clock by 200s (beyond monitor staleAfterSeconds): live heartbeats advance, history stays anchored.
+  nowMs += 200_000
+  const devices2 = validateTelemetry(await (await demoFetch('/api/devices')).json())
   const liveB = validateLiveResponse(await (await demoFetch('/api/live')).json())
+  const monitor2 = validateMonitorReport(await (await demoFetch('/api/monitor')).json())
+
+  assert.equal(devices2.devices[0].checkedAt, new Date(nowMs).toISOString())
+  assert.equal(devices2.devices[0].availability.lastDownAt, devices1.devices[0].availability.lastDownAt)
   assert.equal(liveA.devices.srv.cpu, 20)
   assert.equal(liveB.devices.srv.cpu, 30)
-  assert.equal(liveA.devices.srv.collectedAt, new Date(nowMs).toISOString())
-
-  const monitor = validateMonitorReport(await (await demoFetch('/api/monitor')).json())
-  assert.equal(monitor.health.lastCompletedAt, base + 3600 - 15)
-  assert.equal(monitor.incidents[0].startedAt, base + 3600 - 600)
-  assert.equal(monitor.incidents[0].transitions[1].at, base + 3600 - 300)
+  assert.equal(liveB.devices.srv.collectedAt, new Date(nowMs).toISOString())
+  assert.equal(monitor2.health.lastCompletedAt, base + 3800 - 15)
+  assert.equal(monitor2.health.lastWatchdogSuccessAt, base + 3800 - 15)
+  assert.equal(monitor2.health.lastDiscordSuccessAt, monitor1.health.lastDiscordSuccessAt)
+  assert.equal(monitor2.incidents[0].startedAt, monitor1.incidents[0].startedAt)
+  assert.equal(monitor2.incidents[0].endedAt, monitor1.incidents[0].endedAt)
+  assert.equal(monitor2.incidents[0].transitions[1].at, monitor1.incidents[0].transitions[1].at)
   assert.equal(loads, 1)
 })

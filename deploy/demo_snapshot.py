@@ -11,13 +11,15 @@ try:
 except ImportError:
     import dashboard_server as server
 
-# Two minutes of one-second readings, one full graph; the static demo replays them in a loop.
+# One full graph of one-second readings; the static demo replays them in a loop.
 LIVE_FRAMES = 120
 # Fixed reference epoch; the browser shifts all snapshot timestamps to the visitor's clock.
 BASE_TIME = 1_700_000_000
+WINDOW_SECONDS = 86400
 INCIDENT_START_OFFSET = 5400
 INCIDENT_DURATION = 180
 INCIDENT_END_OFFSET = INCIDENT_START_OFFSET - INCIDENT_DURATION
+INCIDENT_UPTIME_PCT = round(100 * (WINDOW_SECONDS - INCIDENT_DURATION) / WINDOW_SECONDS, 2)
 
 
 def _iso(epoch_seconds):
@@ -40,7 +42,7 @@ def _demo_device(device, server_index):
     result = server.device_result(device, stats)
     result["checkedAt"] = _iso(BASE_TIME)
     if device.get("type") == "server" and server_index == 0:
-        result["availability"] = {"percent": 99.8, "lastDownAt": _iso(BASE_TIME - INCIDENT_START_OFFSET)}
+        result["availability"] = {"percent": INCIDENT_UPTIME_PCT, "lastDownAt": _iso(BASE_TIME - INCIDENT_START_OFFSET)}
     else:
         result["availability"] = {"percent": 100.0, "lastDownAt": None}
     return result
@@ -63,13 +65,13 @@ def demo_monitor(devices, now=BASE_TIME):
             checks = {"agent": 200}
         if device_id == incident_host:
             uptime = {
-                "upSeconds": 86400 - INCIDENT_DURATION,
+                "upSeconds": WINDOW_SECONDS - INCIDENT_DURATION,
                 "downSeconds": INCIDENT_DURATION,
-                "observedSeconds": 86400,
-                "percent": round(100 * (86400 - INCIDENT_DURATION) / 86400, 2),
+                "observedSeconds": WINDOW_SECONDS,
+                "percent": INCIDENT_UPTIME_PCT,
             }
         else:
-            uptime = {"upSeconds": 86400, "downSeconds": 0, "observedSeconds": 86400, "percent": 100.0}
+            uptime = {"upSeconds": WINDOW_SECONDS, "downSeconds": 0, "observedSeconds": WINDOW_SECONDS, "percent": 100.0}
         hosts[device_id] = {
             "status": "up",
             "reachable": True,
@@ -82,20 +84,33 @@ def demo_monitor(devices, now=BASE_TIME):
     if incident_host is not None:
         started_at = now - INCIDENT_START_OFFSET
         ended_at = now - INCIDENT_END_OFFSET
+        affected = sorted(hosts[incident_host]["checks"])
         incidents.append({
             "id": "inc-demo-1",
             "hostId": incident_host,
             "startedAt": started_at,
             "endedAt": ended_at,
             "transitions": [
-                {"at": started_at, "kind": "service_degradation", "downServices": ["media"], "recoveredServices": []},
-                {"at": ended_at, "kind": "recovered", "downServices": [], "recoveredServices": ["media"]},
+                {
+                    "at": started_at,
+                    "kind": "host_unreachable",
+                    "downServices": affected,
+                    "recoveredServices": [],
+                    "unreachableSince": started_at,
+                },
+                {
+                    "at": ended_at,
+                    "kind": "recovered",
+                    "downServices": [],
+                    "recoveredServices": affected,
+                    "hostDowntimeSeconds": INCIDENT_DURATION,
+                },
             ],
         })
 
     return {
         "schemaVersion": 1,
-        "windowSeconds": 86400,
+        "windowSeconds": WINDOW_SECONDS,
         "health": {
             "lastCompletedAt": now - 15,
             "intervalSeconds": 60,

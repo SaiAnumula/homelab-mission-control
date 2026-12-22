@@ -327,5 +327,11 @@ class DemoSnapshotTests(unittest.TestCase):
         self.assertEqual(monitor["schemaVersion"], 1)
         self.assertEqual(set(monitor["hosts"]), {"pc", "srv", "edge"})
         self.assertEqual(len(monitor["incidents"]), 1)
-        self.assertEqual(monitor["incidents"][0]["hostId"], "srv")
-        self.assertIsNotNone(monitor["incidents"][0]["endedAt"])
+        incident = monitor["incidents"][0]
+        self.assertEqual(incident["hostId"], "srv")
+        self.assertIsNotNone(incident["endedAt"])
+        self.assertEqual(incident["transitions"][0]["kind"], "host_unreachable")
+        self.assertEqual(incident["transitions"][0]["unreachableSince"], incident["startedAt"])
+        self.assertEqual(incident["transitions"][1]["hostDowntimeSeconds"], demo_snapshot.INCIDENT_DURATION)
+        srv_device = next(item for item in payload["devices"] if item["id"] == "srv")
+        self.assertEqual(srv_device["availability"]["percent"], monitor["hosts"]["srv"]["uptime"]["percent"])
