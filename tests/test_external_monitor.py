@@ -104,7 +104,40 @@ class ExternalMonitorTests(unittest.TestCase):
         self.assertEqual(len(self.state["outbox"]), 2)
 
     def test_corrupt_state_returns_configuration_exit(self):
-        for body in ('{', '{"schemaVersion": 2}', '{"schemaVersion": 1}'):
+        base = {
+            "schemaVersion": 1, "hosts": {}, "history": [], "outbox": [],
+            "dropped": 0, "retryAt": 0, "watchdogAt": None, "discordAt": None,
+        }
+        host = {"spans": [], "pending": {}, "incident": None, "scheduled": False}
+        malformed = [
+            '{',
+            '{"schemaVersion": 2}',
+            '{"schemaVersion": 1}',
+            json.dumps({**base, "report": None}),
+            json.dumps({**base, "report": {"health": None}}),
+            json.dumps({**base, "report": {"health": {"lastCompletedAt": "bad"}}}),
+            json.dumps({**base, "dropped": -1}),
+            json.dumps({**base, "retryAt": "soon"}),
+            json.dumps({**base, "retryAt": 10**400}),
+            '{"schemaVersion": 1, "hosts": {}, "history": [], "outbox": [{"x": NaN}], "dropped": 0, "retryAt": 0, "watchdogAt": null, "discordAt": null}',
+            json.dumps({**base, "sharedOutage": {"hosts": ["home"]}}),
+            json.dumps({**base, "history": [{"id": "x"}]}),
+            json.dumps({**base, "hosts": {"home": {**host, "scheduled": "no"}}}),
+            json.dumps({**base, "hosts": {"home": {**host, "spans": [[]]}}}),
+            json.dumps({**base, "hosts": {"home": {**host, "spans": [[1, 2, "up"]]}}}),
+            json.dumps({**base, "hosts": {"home": {**host, "pending": {"agent": [1]}}}}),
+            json.dumps({**base, "hosts": {"home": {**host, "passing": None}}}),
+            json.dumps({**base, "hosts": {"home": {**host, "incident": {"id": "1", "hostId": "home", "startedAt": 1, "endedAt": None}}}}),
+            json.dumps({**base, "hosts": {"home": {**host, "incident": {
+                "id": "1", "hostId": "home", "startedAt": 1, "endedAt": None,
+                "transitions": [{"at": 1, "kind": [], "downServices": [], "recoveredServices": []}],
+            }}}}),
+            json.dumps({**base, "hosts": {"home": {**host, "incident": {
+                "id": "1", "hostId": "home", "startedAt": 1, "endedAt": None,
+                "transitions": [{"at": 1, "kind": "host_unreachable", "downServices": [], "recoveredServices": []}],
+            }}}}),
+        ]
+        for body in malformed:
             with self.subTest(body=body):
                 self.path.write_text(body)
                 with patch.dict(os.environ, {

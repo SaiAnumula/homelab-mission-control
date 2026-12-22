@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 import zlib
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -257,18 +258,81 @@ def btrfs_mount_errors(entry):
     return isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0
 
 
-def telemetry_status(stats):
+PROBLEM_TEXT_MAX = 128
+
+
+def problem_text(value):
+    """Bound untrusted agent text kept in the problem history."""
+    return (value or "unknown")[:PROBLEM_TEXT_MAX]
+
+
+def drive_subject(drive):
+    # A disk's shown mount changes with whichever partition is fullest; its name does not.
+    return problem_text(drive.get("name") or drive.get("device") or drive.get("mount"))
+
+
+def telemetry_problems(stats):
+    """Return every reason a device is not UP, as {(kind, subject): (severity, detail)}."""
     if not stats.get("online"):
+        return {("device", ""): ("critical", "Not answering")}
+    problems = {}
+
+    def add(kind, subject, severity, detail):
+        # Clipped or repeated names can collide; keep the worst reading.
+        if problems.get((kind, subject), ("",))[0] != "critical":
+            problems[kind, subject] = severity, problem_text(detail)
+
+    if stats.get("docker_status") == "error":
+        add("docker", "", "warning", "Docker status check failed")
+    elif stats.get("error"):
+        add("agent", "", "warning", "Agent reported an error")
+    for drive in stats.get("drives", []):
+        if drive.get("health") in ("warning", "failing"):
+            add("drive_health", drive_subject(drive), "critical" if drive["health"] == "failing" else "warning",
+                drive["health"])
+        pressure = drive_usage_status(drive)
+        if pressure in ("warning", "critical"):
+            usage = drive.get("usage")
+            measured = isinstance(usage, (int, float)) and not isinstance(usage, bool)
+            detail = f"{usage}% used" if measured else f"{pressure} usage"
+            add("disk_usage", drive_subject(drive), pressure,
+                f"{detail} on {drive['mount']}" if drive.get("mount") else detail)
+    for entry in stats.get("btrfs") or []:
+        if btrfs_mount_errors(entry):
+            add("btrfs", problem_text(entry.get("mount")), "warning", "Device error counters above zero")
+    for service in stats.get("services", []):
+        if service.get("state") != "active":
+            add("service", problem_text(service.get("id") or service.get("name")), "warning", service.get("state"))
+    for container in stats.get("containers", []):
+        if container.get("state") != "running" or container.get("health") in ("unhealthy", "starting"):
+            add("container", problem_text(container.get("name")), "warning",
+                container["health"] if container.get("state") == "running" else container.get("state"))
+    return problems
+
+
+def problem_cleared(stats, kind, subject):
+    """Whether online telemetry that lacks a problem shows it fixed, rather than failing to report on it."""
+    if kind == "drive_health":
+        return any(drive.get("health") not in (None, "unavailable")
+                   for drive in stats.get("drives", []) if drive_subject(drive) == subject)
+    if kind == "disk_usage":
+        return any(drive_usage_status(drive) for drive in stats.get("drives", []) if drive_subject(drive) == subject)
+    if kind == "btrfs":
+        return any(entry.get("errors") or entry.get("total_errors") is not None
+                   for entry in stats.get("btrfs") or [] if problem_text(entry.get("mount")) == subject)
+    if kind == "container":
+        # A failed Docker check sends an empty container list.
+        return "containers" in stats and stats.get("docker_status") != "error" and not stats.get("error")
+    if kind == "service":
+        return "services" in stats
+    return True
+
+
+def telemetry_status(stats):
+    problems = telemetry_problems(stats)
+    if ("device", "") in problems:
         return "down"
-    degraded = bool(stats.get("error")) or stats.get("docker_status") == "error" or any(
-        service.get("state") != "active" for service in stats.get("services", [])
-    ) or any(
-        container.get("state") != "running" or container.get("health") in ("unhealthy", "starting")
-        for container in stats.get("containers", [])
-    ) or any(drive.get("health") in ("warning", "failing") for drive in stats.get("drives", [])
-    ) or any(drive_usage_status(drive) in ("warning", "critical") for drive in stats.get("drives", [])
-    ) or any(btrfs_mount_errors(entry) for entry in stats.get("btrfs") or [])
-    return "degraded" if degraded else "up"
+    return "degraded" if problems else "up"
 
 
 UPTIME_WINDOW_SECONDS = 24 * 3600
@@ -345,6 +409,120 @@ def parse_uptime_history(data, now):
             raise ValueError("expected each device to hold ordered [start, end, up] spans")
     return {device_id: [[start, min(end, now), up] for start, end, up in spans if start <= now]
             for device_id, spans in devices.items()}
+
+
+PROBLEM_WINDOW_SECONDS = 7 * 24 * 3600
+# Longer than a routine container restart, including its first health probes.
+PROBLEM_CONFIRM_SECONDS = 120
+# A problem back this soon after clearing continues its old interval.
+PROBLEM_REOPEN_SECONDS = 300
+# Per device. Enough room for every kind at its ongoing limit, plus finished problems.
+PROBLEM_MAX_RECORDS = 300
+PROBLEM_MAX_ONGOING_PER_KIND = 50
+PROBLEM_KINDS = ("device", "docker", "agent", "drive_health", "disk_usage", "btrfs", "service", "container")
+PROBLEM_SEVERITIES = ("warning", "critical")
+# States that say less about a problem than whatever was recorded before them.
+PASSING_STATES = ("starting", "activating", "unknown")
+
+
+def problem_listed(record):
+    """Whether a problem lasted long enough to show. DOWN already waited DOWN_AFTER_SECONDS."""
+    return record["kind"] == "device" or record["seen"] - record["start"] >= PROBLEM_CONFIRM_SECONDS
+
+
+def problem_last(record):
+    return record["seen"] if record["gone"] is None else record["gone"]
+
+
+def record_problems(records, at, problems, cleared):
+    """Return a device's problem records updated by a check at ``at``.
+
+    ``problems`` is what the check found, as from telemetry_problems. An ongoing problem it
+    lacks is closed only if ``cleared(kind, subject)``; otherwise its state is unknown.
+    ``gone`` is the first check that found a problem fixed. ``end`` matches it only when the
+    problem was seen within UPTIME_GAP_SECONDS before, and stays None when it ended unobserved.
+    """
+    records = [dict(record) for record in records]
+    newest = {}
+
+    def sight(record, severity, detail):
+        record.update(seen=at, gone=None, end=None)
+        worse = PROBLEM_SEVERITIES.index(severity) - PROBLEM_SEVERITIES.index(record["severity"])
+        if worse > 0 or worse == 0 and detail not in PASSING_STATES:
+            record.update(severity=severity, detail=detail)
+
+    for record in records:
+        key = record["kind"], record["subject"]
+        newest[key] = record
+        unseen_for = at - record["seen"]
+        ahead = problem_last(record) - at
+        if ahead > 0:
+            # The clock stepped back; move the interval with it so its length survives.
+            record.update({field: record[field] - ahead for field in ("start", "seen", "gone", "end")
+                           if record[field] is not None})
+        if record["gone"] is not None:
+            continue
+        if key in problems:
+            sight(record, *problems[key])
+        elif cleared(*key):
+            record.update(gone=at, end=at if 0 <= unseen_for <= UPTIME_GAP_SECONDS else None)
+
+    ongoing = Counter(record["kind"] for record in records if record["gone"] is None)
+    for (kind, subject), (severity, detail) in problems.items():
+        record = newest.get((kind, subject))
+        if record and record["gone"] is None or ongoing[kind] >= PROBLEM_MAX_ONGOING_PER_KIND:
+            continue
+        ongoing[kind] += 1
+        if record and at - record["gone"] <= PROBLEM_REOPEN_SECONDS:
+            sight(record, severity, detail)
+        else:
+            records.append({"kind": kind, "subject": subject, "severity": severity, "detail": detail,
+                            "start": at, "seen": at, "gone": None, "end": None})
+
+    records = [record for record in records if at - problem_last(record) <= (
+        PROBLEM_WINDOW_SECONDS if record["gone"] is None or problem_listed(record) else PROBLEM_REOPEN_SECONDS)]
+    finished = sorted((record for record in records if record["gone"] is not None),
+                      key=lambda record: (problem_listed(record), record["gone"]))
+    dropped = {id(record) for record in finished[:max(0, len(records) - PROBLEM_MAX_RECORDS)]}
+    return [record for record in records if id(record) not in dropped]
+
+
+def problem_summary(device_id, record, observed_at, now):
+    """One problem as the API shows it; ``observed_at`` is the device's latest check."""
+    def moment(value):
+        return None if value is None else datetime.fromtimestamp(min(value, now), timezone.utc).isoformat()
+
+    if record["gone"] is not None:
+        state = "ended"
+    else:
+        state = "ongoing" if record["seen"] == observed_at else "unknown"
+    return {"device": device_id, "kind": record["kind"], "subject": record["subject"] or None,
+            "severity": record["severity"], "detail": record["detail"], "state": state,
+            "start": moment(record["start"]), "end": moment(record["end"]),
+            "lastSeenAt": moment(record["seen"]), "goneAt": moment(record["gone"])}
+
+
+def parse_problem_history(data, now):
+    """Validate the saved problems: {"problems": {id: [record, ...]}}; older files have none."""
+    def valid(record):
+        if not isinstance(record, dict) or not all(
+            isinstance(record.get(field), str) and len(record[field]) <= PROBLEM_TEXT_MAX
+            for field in ("kind", "subject", "severity", "detail")
+        ) or record["kind"] not in PROBLEM_KINDS or record["severity"] not in PROBLEM_SEVERITIES:
+            return False
+        start, seen, gone, end = (record.get(field) for field in ("start", "seen", "gone", "end"))
+        return (is_number(start) and is_number(seen) and (gone is None or is_number(gone)) and end in (None, gone)
+                and 0 <= start <= seen <= (seen if gone is None else gone) <= now + UPTIME_WINDOW_SECONDS)
+
+    devices = data.get("problems", {}) if isinstance(data, dict) else None
+    if not isinstance(devices, dict) or not all(
+        isinstance(records, list) and len(records) <= PROBLEM_MAX_RECORDS and all(map(valid, records))
+        for records in devices.values()
+    ):
+        raise ValueError("expected each device to hold valid problem records")
+    fields = ("kind", "subject", "severity", "detail", "start", "seen", "gone", "end")
+    return {device_id: [{field: record.get(field) for field in fields} for record in records]
+            for device_id, records in devices.items()}
 
 
 def reject_constant(_value):
@@ -526,6 +704,7 @@ class DeviceMonitor:
         self._lock = threading.Lock()
         self._entries = {}
         self._history = {}
+        self._problems = {}
         # Devices with a check recorded since the history was loaded.
         self._recorded = set()
         self._history_path = history_path
@@ -570,17 +749,27 @@ class DeviceMonitor:
     def load_history(self):
         if self._history_path is None:
             return
+        data = {"devices": {}}
         try:
-            history = parse_uptime_history(json.loads(self._history_path.read_text()), self._wall())
+            data = json.loads(self._history_path.read_text())
         except FileNotFoundError:
             LOGGER.warning("No uptime history at %s; starting fresh", self._history_path)
-            history = {}
-        except (OSError, UnicodeError, ValueError, OverflowError, RecursionError) as error:
+        except (OSError, UnicodeError, ValueError, RecursionError) as error:
             LOGGER.warning("Unreadable uptime history at %s (%s); starting fresh", self._history_path, error)
-            history = {}
+        # Parsed apart, so damage to one history does not cost the other.
+        history = self._parse_saved(parse_uptime_history, data, "uptime")
+        problems = self._parse_saved(parse_problem_history, data, "problem")
         with self._lock:
             self._history = history
+            self._problems = problems
             self._recorded = set()
+
+    def _parse_saved(self, parse, data, label):
+        try:
+            return parse(data, self._wall())
+        except (ValueError, OverflowError) as error:
+            LOGGER.warning("Invalid %s history in %s (%s); starting fresh", label, self._history_path, error)
+            return {}
 
     def save_history(self):
         """Write the history atomically, so a crash mid-write leaves the previous file intact."""
@@ -588,7 +777,7 @@ class DeviceMonitor:
         if self._history_path is None:
             return
         with self._lock:
-            payload = json.dumps({"devices": self._history})
+            payload = json.dumps({"devices": self._history, "problems": self._problems})
         temporary = self._history_path.with_name(self._history_path.name + ".tmp")
         try:
             with open(temporary, "w", encoding="utf-8") as file:
@@ -672,14 +861,33 @@ class DeviceMonitor:
                 # Offline hours are unobserved time, like a stopped dashboard: the
                 # first check after the window starts a new span.
                 hours = entry["device"].get("offlineHours")
-                if hours and expected_offline(hours, datetime.now()):
+                offline = bool(hours) and expected_offline(hours, datetime.now())
+                at = self._wall()
+                if offline:
                     known = False
                     if current:
                         self._recorded.discard(device_id)
                 if known and current:
-                    self._history[device_id] = record_uptime(self._history.get(device_id, []), self._wall(),
+                    self._history[device_id] = record_uptime(self._history.get(device_id, []), at,
                                                              not down, device_id in self._recorded)
                     self._recorded.add(device_id)
+                if current:
+                    entry["observed_at"] = None if offline else at
+                    if not offline:
+                        self._problems[device_id] = record_problems(self._problems.get(device_id, []), at,
+                                                                    *self._findings(entry, down))
+
+    def _findings(self, entry, down):
+        """What the last check says about a device: its problems, and a test for which others are fixed."""
+        if down:
+            return telemetry_problems({"online": False}), lambda kind, subject: False
+        if entry["failed_since"] is not None:
+            return {}, lambda kind, subject: False
+        if entry["recovering"]:
+            # Only the health endpoint answered, so problems inside the device are unknown.
+            return {}, lambda kind, subject: kind == "device"
+        stats = entry["last_good"]
+        return telemetry_problems(stats), lambda kind, subject: problem_cleared(stats, kind, subject)
 
     def _collect(self, entry):
         reachable = False
@@ -719,11 +927,12 @@ class DeviceMonitor:
             if entry is None or entry["device"].get("endpoint") != device.get("endpoint"):
                 entry = {"device": dict(device), "last_good": None, "failed_since": None,
                          "recovering_since": None, "recovering": False, "pending": False, "due": 0,
-                         "checked_at": None, "error": "Waiting for first telemetry check"}
+                         "checked_at": None, "observed_at": None, "error": "Waiting for first telemetry check"}
             entry["device"] = dict(device)
             entries[device["id"]] = entry
         self._entries = entries
         self._history = {device_id: spans for device_id, spans in self._history.items() if device_id in entries}
+        self._problems = {device_id: records for device_id, records in self._problems.items() if device_id in entries}
 
     def get(self, devices):
         local_now = datetime.now()
@@ -749,6 +958,18 @@ class DeviceMonitor:
                 result.update(public_device(entry["device"]))
                 results.append(result)
             return {"devices": results, "updatedAt": datetime.now(timezone.utc).isoformat()}
+
+    def get_problems(self, devices):
+        """Recorded problems of the configured devices, newest first."""
+        with self._lock:
+            self._sync(devices)
+            now = self._wall()
+            listed = [(device_id, record) for device_id, records in self._problems.items()
+                      for record in records if problem_listed(record)]
+            listed.sort(key=lambda item: item[1]["start"], reverse=True)
+            problems = [problem_summary(device_id, record, self._entries[device_id]["observed_at"], now)
+                        for device_id, record in listed]
+        return {"problems": problems, "updatedAt": datetime.now(timezone.utc).isoformat()}
 
 
 DEVICE_MONITOR = DeviceMonitor(load=load_devices, history_path=UPTIME_HISTORY)
@@ -910,6 +1131,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/devices":
             try:
                 return self.send_json(DEVICE_MONITOR.get(load_devices()))
+            except ConfigurationError as error:
+                return self.send_json({"error": str(error)}, status=503)
+        if path == "/api/problems":
+            try:
+                return self.send_json(DEVICE_MONITOR.get_problems(load_devices()))
             except ConfigurationError as error:
                 return self.send_json({"error": str(error)}, status=503)
         if path == "/api/live":

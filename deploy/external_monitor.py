@@ -112,25 +112,126 @@ def probe_endpoints(config):
                 for host, checks in jobs.items()}
 
 
+TRANSITION_KINDS = frozenset({"host_unreachable", "service_degradation", "recovered", "monitoring_removed"})
+
+
+def _is_int(value):
+    return type(value) is int
+
+
+def _is_finite_number(value):
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _reject_json_constant(token):
+    raise ValueError(f"Unsupported JSON constant: {token}")
+
+
+def _is_str_list(value):
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _valid_transition(change):
+    if (not isinstance(change, dict)
+            or not _is_int(change.get("at"))
+            or not isinstance(change.get("kind"), str)
+            or change["kind"] not in TRANSITION_KINDS
+            or not _is_str_list(change.get("downServices"))
+            or not _is_str_list(change.get("recoveredServices"))):
+        return False
+    if "removedServices" in change and not _is_str_list(change["removedServices"]):
+        return False
+    if "hostDowntimeSeconds" in change and (not _is_int(change["hostDowntimeSeconds"]) or change["hostDowntimeSeconds"] < 0):
+        return False
+    if change["kind"] == "host_unreachable":
+        return _is_int(change.get("unreachableSince"))
+    return "unreachableSince" not in change or _is_int(change["unreachableSince"])
+
+
+def _valid_incident(incident, *, open_only=False):
+    if (not isinstance(incident, dict)
+            or not isinstance(incident.get("id"), str)
+            or not isinstance(incident.get("hostId"), str)
+            or not _is_int(incident.get("startedAt"))):
+        return False
+    ended_at = incident.get("endedAt")
+    if open_only:
+        if ended_at is not None:
+            return False
+    elif ended_at is not None and not _is_int(ended_at):
+        return False
+    transitions = incident.get("transitions")
+    return isinstance(transitions, list) and bool(transitions) and all(_valid_transition(t) for t in transitions)
+
+
+def _valid_host(host):
+    if (not isinstance(host, dict)
+            or type(host.get("scheduled")) is not bool
+            or not isinstance(host.get("spans"), list)
+            or not isinstance(host.get("pending"), dict)
+            or "incident" not in host):
+        return False
+    for span in host["spans"]:
+        if (not isinstance(span, list) or len(span) != 3
+                or not _is_int(span[0]) or not _is_int(span[1]) or type(span[2]) is not bool):
+            return False
+    for key, run in host["pending"].items():
+        if (not isinstance(key, str) or not isinstance(run, list) or len(run) != 2
+                or not _is_int(run[0]) or not _is_int(run[1]) or run[1] < 0):
+            return False
+    if "passing" in host:
+        passing = host["passing"]
+        if not isinstance(passing, dict) or not all(
+                isinstance(k, str) and _is_int(v) and v >= 0 for k, v in passing.items()):
+            return False
+    return host["incident"] is None or _valid_incident(host["incident"], open_only=True)
+
+
 def load_state(path):
     try:
-        state = json.loads(path.read_text())
+        state = json.loads(path.read_text(), parse_constant=_reject_json_constant)
     except FileNotFoundError:
         return {"schemaVersion": 1, "hosts": {}, "history": [], "outbox": [], "dropped": 0,
                 "retryAt": 0, "watchdogAt": None, "discordAt": None}
     except (ValueError, RecursionError) as error:
         raise InvalidState("Malformed monitor state") from error
-    if (not isinstance(state, dict) or state.get("schemaVersion") != 1
+    if (not isinstance(state, dict)
+            or not _is_int(state.get("schemaVersion")) or state["schemaVersion"] != 1
             or not isinstance(state.get("hosts"), dict)
             or not isinstance(state.get("history"), list)
             or not isinstance(state.get("outbox"), list)
-            or not all(key in state for key in ("dropped", "retryAt", "watchdogAt", "discordAt"))):
+            or not all(isinstance(item, dict) for item in state["outbox"])
+            or not _is_int(state.get("dropped")) or state["dropped"] < 0
+            or not _is_finite_number(state.get("retryAt"))
+            or "watchdogAt" not in state or (state["watchdogAt"] is not None and not _is_int(state["watchdogAt"]))
+            or "discordAt" not in state or (state["discordAt"] is not None and not _is_int(state["discordAt"]))):
         raise InvalidState("Unsupported or malformed monitor state")
-    for host in state["hosts"].values():
-        if (not isinstance(host, dict) or not isinstance(host.get("spans"), list)
-                or not isinstance(host.get("pending"), dict)
-                or "incident" not in host or "scheduled" not in host):
-            raise InvalidState("Malformed saved host state")
+    if "report" in state:
+        report = state["report"]
+        if not isinstance(report, dict):
+            raise InvalidState("Malformed saved report")
+        if "health" in report:
+            health = report["health"]
+            if (not isinstance(health, dict)
+                    or ("lastCompletedAt" in health and health["lastCompletedAt"] is not None
+                        and not _is_int(health["lastCompletedAt"]))):
+                raise InvalidState("Malformed saved report health")
+    if "sharedOutage" in state and state["sharedOutage"] is not None:
+        group = state["sharedOutage"]
+        if (not isinstance(group, dict)
+                or not _is_str_list(group.get("hosts"))
+                or not _is_int(group.get("startedAt"))
+                or ("partialRounds" in group and (not _is_int(group["partialRounds"]) or group["partialRounds"] < 0))):
+            raise InvalidState("Malformed saved shared outage")
+    if not all(_valid_incident(incident) for incident in state["history"]):
+        raise InvalidState("Malformed saved incident history")
+    if not all(isinstance(host_id, str) and _valid_host(host) for host_id, host in state["hosts"].items()):
+        raise InvalidState("Malformed saved host state")
     return state
 
 
