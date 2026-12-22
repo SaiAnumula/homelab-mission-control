@@ -61,7 +61,8 @@ function Processor({ specs, usage, live, history }) {
     </div>
     {!!cores.length && <div className="cores">
       <div className="heading"><h3><Activity />Per-core usage</h3><span>{cores.length} logical CPUs</span></div>
-      <div className={`core-grid ${cores.length > 8 ? 'wide' : ''}`}>
+      <div className={`core-grid ${cores.length > 8 ? 'wide' : ''}`}
+        style={/** @type {import('react').CSSProperties} */ ({ '--warn': `${cpu.warn}%`, '--danger': `${cpu.danger}%` })}>
         {cores.map((value, i) => {
           const coreLevel = level(value, cpu)
           return <div key={i} className="core" role="meter" aria-label={`Core ${i}`}

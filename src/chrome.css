@@ -28,7 +28,7 @@
   --mc-purple: light-dark(#6d28d9, #bb9af7);
   --mc-blue: light-dark(#1d4ed8, #7aa2f7);
   --mc-accent-2: var(--mc-cyan);
-  /* Reading severity, set by data-severity (src/severity.js): orange, then red. */
+  /* Reading severity, set by data-severity (src/thresholds.js): orange, then red. */
   --mc-warn: light-dark(#c2410c, #ff9e64);
   --mc-danger: var(--mc-red);
 
