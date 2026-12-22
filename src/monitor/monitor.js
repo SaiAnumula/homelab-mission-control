@@ -545,8 +545,13 @@ export function summarizeMonitor(state, devices = [], nowSec = Date.now() / 1000
     /** @type {'danger' | 'warn' | 'healthy' | 'muted'} */
     let tone = 'muted'
     let kindLabel = 'Incident'
+    // The monitor closes an outage only after several good sweeps, so the host can answer before then.
+    const recovering = isOpen && latest?.kind === 'host_unreachable' && rawHosts[incident.hostId]?.reachable === true
     if (isOpen) {
-      if (latest?.kind === 'host_unreachable') {
+      if (recovering) {
+        tone = 'warn'
+        kindLabel = 'Host recovering'
+      } else if (latest?.kind === 'host_unreachable') {
         tone = 'danger'
         kindLabel = 'Host unreachable'
       } else if (latest?.kind === 'service_degradation') {
@@ -572,6 +577,7 @@ export function summarizeMonitor(state, devices = [], nowSec = Date.now() / 1000
       hostId: incident.hostId,
       hostName: deviceNames.get(incident.hostId) ?? incident.hostId,
       isOpen,
+      recovering,
       tone,
       kindLabel,
       startedAt: incident.startedAt,
@@ -594,6 +600,7 @@ export function summarizeMonitor(state, devices = [], nowSec = Date.now() / 1000
   const resolvedIncidents = incidents.filter(incident => !incident.isOpen)
 
   const unreachableCount = hosts.filter(host => host.status === 'unreachable').length
+  const recoveringCount = openIncidents.filter(incident => incident.recovering).length
   const degradedCount = hosts.filter(host => host.status === 'degraded').length
   const upCount = hosts.filter(host => host.status === 'up').length
   const expectedOfflineCount = hosts.filter(host => host.status === 'expected_offline').length
@@ -605,6 +612,9 @@ export function summarizeMonitor(state, devices = [], nowSec = Date.now() / 1000
     tone = 'danger'
     const count = Math.max(unreachableCount, openIncidents.filter(incident => incident.tone === 'danger').length)
     headline = count === 1 ? '1 host unreachable' : `${count} hosts unreachable`
+  } else if (recoveringCount > 0) {
+    tone = 'warn'
+    headline = recoveringCount === 1 ? '1 host recovering' : `${recoveringCount} hosts recovering`
   } else if (degradedCount > 0 || openIncidents.length > 0) {
     tone = 'warn'
     if (openIncidents.length > 0) {
