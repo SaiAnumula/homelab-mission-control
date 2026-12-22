@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently \"npm run server\" \"vite --host 0.0.0.0\"",
-    "server": "MISSION_CONTROL_DEVICES=devices.json MISSION_CONTROL_DIST=dist python3 deploy/dashboard_server.py",
+    "server": "MISSION_CONTROL_DEVICES=\"${MISSION_CONTROL_DEVICES:-devices.json}\" MISSION_CONTROL_DIST=\"${MISSION_CONTROL_DIST:-dist}\" python3 deploy/dashboard_server.py",
     "build": "vite build",
     "test": "python3 -m unittest discover -s tests && npm run test:node",
     "start": "npm run build && npm run server",
