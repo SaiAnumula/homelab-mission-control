@@ -109,12 +109,25 @@ test('backward clock steps clip future points on restore and keep appended times
   assert.deepEqual(restoreHistory(serializeHistory(history), 500), {})
 
   const stepped = appendHistory(history, { pc: live(40, [4], 't4') }, { now: 1500 })
-  assert.deepEqual(stepped.pc.times, [1000, 2000, 3000, 3000])
-  assert.equal(stepped.pc.at, 3000)
+  assert.deepEqual(stepped.pc.times, [-500, 500, 1500, 1500])
+  assert.equal(stepped.pc.at, 1500)
   const missed = appendHistory(stepped, { pc: null }, { now: 1600 })
-  assert.deepEqual(missed.pc.times, [1000, 2000, 3000, 3000, 3000])
-  assert.equal(missed.pc.at, 3000)
-  assert.deepEqual(restoreHistory(serializeHistory(missed), 3000), missed)
+  assert.deepEqual(missed.pc.times, [-500, 500, 1500, 1500, 1600])
+  assert.equal(missed.pc.at, 1600)
+  assert.deepEqual(restoreHistory(serializeHistory(missed), 1600), missed)
+
+  // A 1-hour backward step shifts prior points onto the new clock so normal polling recovers a full span.
+  let longStep = appendHistory({}, { pc: live(10, [1], 'h0') }, { now: 4_000_000 })
+  let clock = 400_000
+  for (let i = 1; i <= 125; i++) {
+    longStep = appendHistory(longStep, { pc: live(10 + (i % 50), [1], `h${i}`) }, { now: clock })
+    clock += 1000
+  }
+  const lastNow = clock - 1000
+  assert.equal(longStep.pc.times.length, 120)
+  assert.equal(longStep.pc.times.at(-1) - longStep.pc.times[0], 119_000)
+  assert.equal(longStep.pc.at, lastNow)
+  assert.deepEqual(restoreHistory(serializeHistory(longStep), lastNow), longStep)
 })
 
 test('the live poller schedules itself, pauses while hidden, and resumes', async () => {

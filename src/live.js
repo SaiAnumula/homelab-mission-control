@@ -85,7 +85,8 @@ export function validateLiveResponse(data) {
  * A reading already appended (same collectedAt, served again from a cache) is
  * skipped. A round without data, or a pause longer than `gapMs` such as a
  * hidden tab, appends a null so the graph breaks instead of joining unrelated
- * readings. `times` holds when each point was appended, for time axes.
+ * readings. `times` holds monotonic sample timestamps for time axes, shifted
+ * onto the current clock if the wall clock steps backward.
  * Devices no longer configured are dropped.
  *
  * @param {Record<string, any>} history
@@ -97,23 +98,24 @@ export function appendHistory(history, devices, { limit = HISTORY_LENGTH, now = 
   const next = []
   const push = (values, value) => [...(values || []), value].slice(-limit)
   for (const [id, live] of Object.entries(devices)) {
-    const previous = deviceEntry(history, id)
-    if (live && previous && live.collectedAt && live.collectedAt === previous.collectedAt) {
-      next.push([id, previous])
+    const stored = deviceEntry(history, id)
+    if (live && stored && live.collectedAt && live.collectedAt === stored.collectedAt) {
+      next.push([id, stored])
       continue
     }
-    const timestamp = previous ? Math.max(now, previous.at, previous.times.at(-1) ?? -Infinity) : now
+    const shift = stored ? Math.min(0, now - stored.at) : 0
+    const previous = shift ? { ...stored, at: now, times: stored.times.map(time => time + shift) } : stored
     if (!live) {
       if (!previous) continue
       const gap = previous.cpu.at(-1) === null ? previous : Object.fromEntries(Object.entries(previous)
-        .map(([key, values]) => [key, key === 'cores' ? values.map(core => push(core, null)) : key === 'times' ? push(values, timestamp) : Array.isArray(values) ? push(values, null) : values]))
-      next.push([id, { ...gap, at: timestamp }])
+        .map(([key, values]) => [key, key === 'cores' ? values.map(core => push(core, null)) : key === 'times' ? push(values, now) : Array.isArray(values) ? push(values, null) : values]))
+      next.push([id, { ...gap, at: now }])
       continue
     }
-    const paused = previous && (previous === deviceEntry(restored, id) || timestamp - previous.at > gapMs) && previous.cpu.at(-1) !== null
+    const paused = previous && (stored === deviceEntry(restored, id) || now - previous.at > gapMs) && previous.cpu.at(-1) !== null
     const sameCores = previous?.cores?.length === live.cores.length
     /** @type {Record<string, any>} */
-    const entry = { at: timestamp, collectedAt: live.collectedAt ?? null, times: push(paused ? push(previous.times, previous.at) : previous?.times, timestamp) }
+    const entry = { at: now, collectedAt: live.collectedAt ?? null, times: push(paused ? push(previous.times, previous.at) : previous?.times, now) }
     for (const key of SERIES) {
       const values = paused ? push(previous[key], null) : previous?.[key]
       entry[key] = push(values, Number.isFinite(live[key]) ? live[key] : null)

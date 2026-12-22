@@ -119,6 +119,19 @@ def _is_int(value):
     return type(value) is int
 
 
+def _is_finite_number(value):
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _reject_json_constant(token):
+    raise ValueError(f"Unsupported JSON constant: {token}")
+
+
 def _is_str_list(value):
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
@@ -126,7 +139,8 @@ def _is_str_list(value):
 def _valid_transition(change):
     if (not isinstance(change, dict)
             or not _is_int(change.get("at"))
-            or change.get("kind") not in TRANSITION_KINDS
+            or not isinstance(change.get("kind"), str)
+            or change["kind"] not in TRANSITION_KINDS
             or not _is_str_list(change.get("downServices"))
             or not _is_str_list(change.get("recoveredServices"))):
         return False
@@ -180,7 +194,7 @@ def _valid_host(host):
 
 def load_state(path):
     try:
-        state = json.loads(path.read_text())
+        state = json.loads(path.read_text(), parse_constant=_reject_json_constant)
     except FileNotFoundError:
         return {"schemaVersion": 1, "hosts": {}, "history": [], "outbox": [], "dropped": 0,
                 "retryAt": 0, "watchdogAt": None, "discordAt": None}
@@ -193,7 +207,7 @@ def load_state(path):
             or not isinstance(state.get("outbox"), list)
             or not all(isinstance(item, dict) for item in state["outbox"])
             or not _is_int(state.get("dropped")) or state["dropped"] < 0
-            or type(state.get("retryAt")) not in (int, float) or not math.isfinite(state["retryAt"])
+            or not _is_finite_number(state.get("retryAt"))
             or "watchdogAt" not in state or (state["watchdogAt"] is not None and not _is_int(state["watchdogAt"]))
             or "discordAt" not in state or (state["discordAt"] is not None and not _is_int(state["discordAt"]))):
         raise InvalidState("Unsupported or malformed monitor state")

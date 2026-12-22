@@ -118,6 +118,8 @@ class ExternalMonitorTests(unittest.TestCase):
             json.dumps({**base, "report": {"health": {"lastCompletedAt": "bad"}}}),
             json.dumps({**base, "dropped": -1}),
             json.dumps({**base, "retryAt": "soon"}),
+            json.dumps({**base, "retryAt": 10**400}),
+            '{"schemaVersion": 1, "hosts": {}, "history": [], "outbox": [{"x": NaN}], "dropped": 0, "retryAt": 0, "watchdogAt": null, "discordAt": null}',
             json.dumps({**base, "sharedOutage": {"hosts": ["home"]}}),
             json.dumps({**base, "history": [{"id": "x"}]}),
             json.dumps({**base, "hosts": {"home": {**host, "scheduled": "no"}}}),
@@ -126,6 +128,10 @@ class ExternalMonitorTests(unittest.TestCase):
             json.dumps({**base, "hosts": {"home": {**host, "pending": {"agent": [1]}}}}),
             json.dumps({**base, "hosts": {"home": {**host, "passing": None}}}),
             json.dumps({**base, "hosts": {"home": {**host, "incident": {"id": "1", "hostId": "home", "startedAt": 1, "endedAt": None}}}}),
+            json.dumps({**base, "hosts": {"home": {**host, "incident": {
+                "id": "1", "hostId": "home", "startedAt": 1, "endedAt": None,
+                "transitions": [{"at": 1, "kind": [], "downServices": [], "recoveredServices": []}],
+            }}}}),
             json.dumps({**base, "hosts": {"home": {**host, "incident": {
                 "id": "1", "hostId": "home", "startedAt": 1, "endedAt": None,
                 "transitions": [{"at": 1, "kind": "host_unreachable", "downServices": [], "recoveredServices": []}],
