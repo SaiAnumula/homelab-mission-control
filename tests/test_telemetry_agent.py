@@ -801,14 +801,15 @@ class ThermalAndGpuTests(unittest.TestCase):
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lspci")
     @patch.object(telemetry_agent.subprocess, "run")
     def test_lspci_gpu_name_is_read_once_and_failures_are_retried(self, run, _which, _metrics, _nvidia):
-        run.side_effect = subprocess.TimeoutExpired(["lspci"], 3)
-        self.assertEqual(telemetry_agent.gpu_details()[0], "Integrated / unavailable")
-        run.side_effect = None
+        for failure in ({"side_effect": subprocess.TimeoutExpired(["lspci"], 3)},
+                        {"side_effect": None, "return_value": Completed("", 1)}):
+            run.configure_mock(**failure)
+            self.assertEqual(telemetry_agent.gpu_details()[0], "Integrated / unavailable")
         run.return_value = Completed("03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] "
                                      "Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] [1002:7550]\n", 0)
         for _ in range(2):
             self.assertEqual(telemetry_agent.gpu_details()[0], "Radeon RX 9070/9070 XT/9070 GRE")
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 3)
 
     @patch.object(telemetry_agent.shutil, "which", return_value=None)
     @patch.object(telemetry_agent.Path, "glob")
