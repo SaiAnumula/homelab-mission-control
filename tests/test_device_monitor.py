@@ -52,6 +52,28 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(self.snapshot()["error"], dashboard.AGENT_AUTH_ERROR)
         self.health.assert_called_once()
 
+    def test_malformed_telemetry_shows_the_validation_reason_without_agent_text(self):
+        self.monitor._fetch = dashboard.fetch_device
+        self.health.return_value = True
+        cases = (
+            (b'{"online": true, "usage": []}', "Invalid telemetry: usage must be an object"),
+            (b'{"online": true, "usage": {"agent-text": []}}',
+             "Invalid telemetry: usage values must be finite numbers, strings or null"),
+            (b'{"online": true, "specs": {"agent-text": []}}',
+             "Invalid telemetry: specs values must be strings or null"),
+            (b'{"online": "\\agent-text"}', "Invalid telemetry: response is not valid JSON"),
+            (b"x" * (dashboard.MAX_RESPONSE_BYTES + 1), "Invalid telemetry: response exceeds size limit"),
+            (b'{"online": false, "error": "Invalid telemetry: agent-text"}',
+             "Telemetry delayed; device responds to health checks"),
+        )
+        self.fetch.return_value = {"online": False}
+        self.check(0)
+        for at, (body, reason) in enumerate(cases, start=20):
+            with self.subTest(reason=reason), \
+                    patch.object(dashboard, "open_endpoint", side_effect=lambda *_a, **_k: io.BytesIO(body)):
+                self.check(at * 20)
+                self.assertEqual((self.snapshot()["status"], self.snapshot()["error"]), ("stale", reason))
+
     def test_failing_device_reports_offline_only_inside_its_offline_hours(self):
         device, real = {**DEVICE, "offlineHours": "23:00-09:00"}, dashboard.datetime
         def status_at(hour):
