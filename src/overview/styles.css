@@ -339,7 +339,7 @@ progress.warning, .warn progress { color: var(--amber); }
 
 @media (pointer: coarse) {
   .kpi, .core { min-height: 40px; }
-  /* The negative margin keeps the taller tap area from pushing the chart down. */
+  /* The margins offset most of the taller tap area, so the chart stays close to its place. */
   details.history > summary { min-height: 40px; padding-block: 11px; margin-block: -11px 0; }
 }
 
