@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { Box, ChevronDown, Cpu, Database, HardDrive, Settings2 } from 'lucide-react'
-import { deviceProblems } from '../polling.js'
+import { deviceProblems, primaryDisk } from '../polling.js'
 
 function Panel({ Icon, title, summary, alert = false, children }) {
   return <details className="panel">
@@ -60,7 +60,7 @@ function DeviceInventory({ device }) {
   const drives = device.drives ?? []
   const containers = device.containers ?? []
   const services = device.services ?? []
-  const disk = device.usage?.disk ?? drives.find(drive => drive.primary)?.usage
+  const { usage: disk, label: diskLabel } = primaryDisk(device)
   const problems = deviceProblems(device)
   const pressure = problems.drives.length > 0
   const dockerError = device.docker_status === 'error'
@@ -78,7 +78,7 @@ function DeviceInventory({ device }) {
     </Panel>
     <Panel Icon={HardDrive} title="Drives" alert={pressure} summary={<>
       {pressure ? 'Check drives' : drives.length || specs.disk || 'Unavailable'}
-      {Number.isFinite(disk) && <> · Root {disk}% <progress max="100" value={disk} aria-label="Root disk usage"/></>}
+      {Number.isFinite(disk) && <> · {diskLabel} {disk}% <progress max="100" value={disk} aria-label={`Usage of ${diskLabel}`}/></>}
     </>}>
       {drives.length ? drives.map(drive => <Drive key={drive.device || drive.name} drive={drive}/>) : <span>{specs.disk || 'No drive details reported'}</span>}
     </Panel>
