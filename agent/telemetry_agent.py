@@ -281,6 +281,19 @@ def gpu_metrics(nvidia=None):
     return load, used, total
 
 
+def vram_percent(used, total):
+    """Return VRAM use as a whole percentage, or None when either reading is missing."""
+    return round(100 * used / total) if used is not None and total else None
+
+
+def vram_capacity_label(used, total):
+    """Return "used / total GB", only the total when use is unknown, or None without a total."""
+    if not total:
+        return None
+    total_label = f"{total / 1073741824:.0f} GB"
+    return total_label if used is None else f"{used / 1073741824:.1f} / {total_label}"
+
+
 @cache
 def pci_gpu_name():
     """Return the first display controller lspci lists, or None.
@@ -1100,7 +1113,7 @@ def live_payload(previous, current):
         "memory_total": memory_total or None,
         "swap": round(100 * (swap_total - mem.get("SwapFree", 0)) / swap_total) if swap_total else None,
         "gpu": gpu_load,
-        "gpu_vram": round(100 * vram_used / vram_total) if vram_total else None,
+        "gpu_vram": vram_percent(vram_used, vram_total),
         "temperature": system_temperature(),
         "net_rx": rate("net", 0),
         "net_tx": rate("net", 1),
@@ -1158,8 +1171,6 @@ def stats():
     primary_drive = next((drive for drive in drives if drive["primary"]), drives[0] if drives else None)
     cpu_model, cores = cpu_details()
     gpu_model, gpu_load, vram_used, vram_total = gpu_details()
-    vram_label = f"{vram_used / 1073741824:.1f} / {vram_total / 1073741824:.0f} GB" if vram_total else None
-    vram_pct = round(100 * vram_used / vram_total) if vram_total else None
     net_rx, net_tx, disk_r, disk_w = io_rates()
     # A failing Docker collector must be visible, not read as zero containers.
     containers = []
@@ -1185,14 +1196,14 @@ def stats():
             "memory": installed_memory_label(total_memory),
             "disk": primary_drive["capacity"] if primary_drive else "Unavailable",
             "gpu": gpu_model,
-            "vram": vram_label,
+            "vram": vram_capacity_label(vram_used, vram_total),
         },
         "usage": {
             "cpu": cpu_usage(),
             "memory": memory_pct,
             "disk": primary_drive["usage"] if primary_drive else None,
             "gpu": gpu_load,
-            "gpu_vram": vram_pct,
+            "gpu_vram": vram_percent(vram_used, vram_total),
             "temperature": system_temperature(),
             "net_rx_rate": net_rx,
             "net_tx_rate": net_tx,
