@@ -4,6 +4,7 @@ import { createPoller, deviceStatus, validateTelemetry } from '../src/polling.js
 import { validateLiveResponse } from '../src/live.js'
 import { validateMonitorReport } from '../src/monitor/monitor.js'
 import { createDemoFetch } from '../src/demo.js'
+import { validateProblems } from '../src/timeline/timeline.js'
 const data = { devices: [{ id: 'fixture', name: 'Fixture', online: true }] }
 function harness(fetcher) {
   const timers = new Map(), events = []; let id = 0
@@ -197,10 +198,15 @@ test('createDemoFetch anchors historical timestamps while advancing live heartbe
       }],
     },
   }
+  const problem = {
+    device: 'srv', kind: 'service', subject: 'nginx.service', severity: 'warning', detail: 'failed', state: 'ended',
+    start: new Date((base - 900) * 1000).toISOString(), end: null,
+    lastSeenAt: new Date((base - 700) * 1000).toISOString(), goneAt: new Date((base - 300) * 1000).toISOString(),
+  }
   let loads = 0
   const demoFetch = createDemoFetch('./demo.json', {
     now: () => nowMs,
-    fetcher: async () => { loads++; return new Response(JSON.stringify(payload)) },
+    fetcher: async () => { loads++; return new Response(JSON.stringify({ ...payload, problems: [problem] })) },
   })
   const devices1 = validateTelemetry(await (await demoFetch('/api/devices')).json())
   assert.equal(devices1.devices[0].checkedAt, new Date(nowMs).toISOString())
@@ -212,6 +218,10 @@ test('createDemoFetch anchors historical timestamps while advancing live heartbe
   assert.equal(monitor1.health.lastDiscordSuccessAt, base + 3600 - 300)
   assert.equal(monitor1.incidents[0].startedAt, base + 3600 - 600)
   assert.equal(monitor1.incidents[0].transitions[0].unreachableSince, base + 3600 - 600)
+  const problems1 = validateProblems(await (await demoFetch('/api/problems')).json())
+  assert.equal(problems1.problems[0].start, new Date((base + 3600 - 900) * 1000).toISOString())
+  assert.equal(problems1.problems[0].goneAt, new Date((base + 3600 - 300) * 1000).toISOString())
+  assert.equal(problems1.problems[0].end, null)
 
   // Advance clock by 200s (beyond monitor staleAfterSeconds): live heartbeats advance, history stays anchored.
   nowMs += 200_000
@@ -219,6 +229,9 @@ test('createDemoFetch anchors historical timestamps while advancing live heartbe
   const liveB = validateLiveResponse(await (await demoFetch('/api/live')).json())
   const monitor2 = validateMonitorReport(await (await demoFetch('/api/monitor')).json())
 
+  const problems2 = validateProblems(await (await demoFetch('/api/problems')).json())
+  assert.deepEqual(problems2.problems, problems1.problems)
+  assert.equal(problems2.updatedAt, new Date(nowMs).toISOString())
   assert.equal(devices2.devices[0].checkedAt, new Date(nowMs).toISOString())
   assert.equal(devices2.devices[0].availability.lastDownAt, devices1.devices[0].availability.lastDownAt)
   assert.equal(liveA.devices.srv.cpu, 20)

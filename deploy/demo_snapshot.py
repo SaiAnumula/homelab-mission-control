@@ -20,6 +20,16 @@ INCIDENT_START_OFFSET = 5400
 INCIDENT_DURATION = 180
 INCIDENT_END_OFFSET = INCIDENT_START_OFFSET - INCIDENT_DURATION
 INCIDENT_UPTIME_PCT = round(100 * (WINDOW_SECONDS - INCIDENT_DURATION) / WINDOW_SECONDS, 2)
+HOUR = 3600
+# Finished problems of the first and second demo server, as (server index, kind, subject, severity,
+# detail, start, last seen, gone), in seconds before the snapshot. The demo hosts are all UP now.
+PROBLEMS = (
+    (0, "device", "", "critical", "Not answering", INCIDENT_START_OFFSET, INCIDENT_END_OFFSET + 15, INCIDENT_END_OFFSET),
+    (1, "service", "palworld.service", "warning", "failed", 9 * HOUR, 9 * HOUR - 770, 9 * HOUR - 780),
+    (0, "container", "immich-server", "warning", "unhealthy", 31 * HOUR, 31 * HOUR - 410, 31 * HOUR - 420),
+    (0, "disk_usage", "sda", "warning", "82% used on /mnt/storage", 78 * HOUR, 73 * HOUR, 68 * HOUR),
+    (1, "service", "palworld.service", "warning", "inactive", 125 * HOUR, 125 * HOUR - 2390, 125 * HOUR - 2400),
+)
 
 
 def _iso(epoch_seconds):
@@ -128,6 +138,19 @@ def demo_monitor(devices, now=BASE_TIME):
     }
 
 
+def demo_problems(devices, now=BASE_TIME):
+    """Recorded problems of the demo servers, in the shape and order of /api/problems."""
+    servers = [device["id"] for device in devices if device.get("type") == "server"]
+    problems = []
+    for index, kind, subject, severity, detail, start, seen, gone in PROBLEMS:
+        if index < len(servers):
+            observed = seen - gone <= server.UPTIME_GAP_SECONDS
+            record = {"kind": kind, "subject": subject, "severity": severity, "detail": detail,
+                      "start": now - start, "seen": now - seen, "gone": now - gone, "end": now - gone if observed else None}
+            problems.append(server.problem_summary(servers[index], record, now, now))
+    return problems
+
+
 def snapshot(devices):
     server_index = 0
     demo_devices = []
@@ -141,6 +164,7 @@ def snapshot(devices):
         "live": [{device["id"]: server.demo_live(device, now=lambda second=second: float(second)) for device in devices}
                  for second in range(LIVE_FRAMES)],
         "monitor": demo_monitor(devices, now=BASE_TIME),
+        "problems": demo_problems(devices),
     }
 
 

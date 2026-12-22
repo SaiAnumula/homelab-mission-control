@@ -53,7 +53,7 @@ function shiftMonitor(monitor, liveOffsetSec, anchorOffsetSec) {
  * @param {{ now?: () => number, fetcher?: typeof fetch }} [options]
  */
 export function createDemoFetch(url, { now = Date.now, fetcher = fetch } = {}) {
-  /** @type {Promise<{ generatedAt?: number, devices: Array<Record<string, any>>, live: Array<Record<string, any>>, monitor?: Record<string, any> }> | undefined} */
+  /** @type {Promise<{ generatedAt?: number, devices: Array<Record<string, any>>, live: Array<Record<string, any>>, monitor?: Record<string, any>, problems?: Array<Record<string, any>> }> | undefined} */
   let snapshot
   /** @type {number | undefined} */
   let anchorOffsetSec
@@ -65,7 +65,7 @@ export function createDemoFetch(url, { now = Date.now, fetcher = fetch } = {}) {
       if (!response.ok) throw new Error('Demo data unavailable')
       return response.json()
     }).catch(error => { snapshot = undefined; throw error })
-    const { generatedAt, devices, live, monitor } = await snapshot
+    const { generatedAt, devices, live, monitor, problems } = await snapshot
     const nowMs = now()
     const nowSec = nowMs / 1000
     const nowIso = new Date(nowMs).toISOString()
@@ -75,6 +75,14 @@ export function createDemoFetch(url, { now = Date.now, fetcher = fetch } = {}) {
     if (path === '/api/monitor') {
       if (!monitor) return new Response(null, { status: 404 })
       return new Response(JSON.stringify(shiftMonitor(monitor, liveOffsetSec, anchorOffsetSec)))
+    }
+    if (path === '/api/problems') {
+      if (!problems) return new Response(null, { status: 404 })
+      const shifted = problems.map(problem => ({
+        ...problem,
+        ...Object.fromEntries(['start', 'end', 'lastSeenAt', 'goneAt'].map(key => [key, shiftIso(problem[key], anchorOffsetMs)])),
+      }))
+      return new Response(JSON.stringify({ problems: shifted, updatedAt: nowIso }))
     }
     if (path === '/api/live') {
       const readings = live[frame++ % live.length] ?? {}
