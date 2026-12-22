@@ -22,7 +22,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - systemd service monitoring for the units you list, such as game servers
 - UP, DOWN, DEGRADED, and STALE status per device, with last-checked times
 - Availability over the last 24 hours and the time of the last outage, kept across restarts
-- A 7-day record of what was wrong with each device and when, served at `/api/problems`
+- A 7-day record of what was wrong with each device and when, shown as a timeline and served at `/api/problems`
 - Old readings stay on screen during an outage, labeled as outdated
 - A manual refresh button
 - Overview and Focus layouts, a clean style (the default) or a btop-style terminal one, and auto, light or dark themes, chosen from a settings popup
@@ -145,7 +145,7 @@ The server saves the history to `uptime-history.json` in the same directory as t
 
 ### Problem history
 
-`GET /api/problems` lists what was wrong with the configured devices over the last 7 days, newest first, including anything still wrong. The dashboard page doesn't show it yet. The reasons are the same ones that make a device DOWN or DEGRADED.
+`GET /api/problems` lists what was wrong with the configured devices over the last 7 days, newest first, including anything still wrong. The dashboard shows it under WHAT HAPPENED, grouped by local day. The reasons are the same ones that make a device DOWN or DEGRADED.
 
 ```json
 {
@@ -169,6 +169,8 @@ The server saves the history to `uptime-history.json` in the same directory as t
 - `severity` is the worst level reached, and `detail` goes with it. A disk that goes from warning to critical stays one entry. DOWN, a failing drive and critical disk usage are `critical`; everything else is `warning`.
 - STALE is not a problem, and the server records nothing during `offlineHours`.
 - The server keeps at most 300 entries per device and drops the oldest finished ones first. It tracks at most 50 ongoing problems of each kind per device. It cuts names and details at 128 characters and doesn't store the text of an agent's own error message.
+
+The page loads the list when it opens and every 60 seconds while its tab is visible. If that fails, the timeline says so and the rest of the dashboard carries on. The timeline starts with up to three problems from today and yesterday, and **Show all** opens the rest. The Focus layout also lists the selected device's own problems.
 
 ### Browser polling
 

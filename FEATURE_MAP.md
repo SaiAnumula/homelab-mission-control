@@ -1,6 +1,6 @@
 # Feature map
 
-Single page (`index.html` → `src/main.jsx`). The Python server serves `dist/`, `/api/devices` (10 s snapshot), `/api/live` (1 s metrics), `/api/problems` (7-day problem history, not shown in the UI yet), and `/api/monitor` (off-site probe snapshot when `MISSION_CONTROL_MONITOR_STATE` is set).
+Single page (`index.html` → `src/main.jsx`). The Python server serves `dist/`, `/api/devices` (10 s snapshot), `/api/live` (1 s metrics), `/api/problems` (7-day problem history, polled every 60 s), and `/api/monitor` (off-site probe snapshot when `MISSION_CONTROL_MONITOR_STATE` is set).
 
 ## Header (`src/main.jsx`, `src/chrome.css`, `src/alerts.css`)
 | Element | Selector | Notes |
@@ -13,6 +13,17 @@ Single page (`index.html` → `src/main.jsx`). The Python server serves `dist/`,
 
 Pressing an incident button sends a reveal request to the active layout: the target gets focus, scrolls into view and briefly carries `.mc-revealed`.
 
+## What happened (`src/timeline/`)
+Above the external monitor and both layouts. Wording, durations and day grouping are in `timeline.js`; `useProblems.js` polls.
+
+| Element | Selector | Notes |
+|---|---|---|
+| Timeline | `section.mc-tl[aria-labelledby="mc-tl-title"]` | Up to 3 problems from today and yesterday, grouped in `.mc-tl-day` |
+| Entry | `li.mc-tl-entry` | Start, severity icon, `.mc-tl-what`, `.mc-tl-outcome` (`.mc-tl-open` when ongoing or unknown) |
+| Show all | `button.mc-tl-more` | Expands to a scrolling `.mc-tl-all` region |
+| Message | `.mc-tl-note[role="status"]` | Loading, no problems, failed, or a server without the endpoint |
+| Host problems | `section.mc-tl-host` | Focus only, in `#host-panel` below the metrics |
+
 ## Layouts
 Chosen in Settings, stored in `localStorage['mc-view']` (`overview` default, `focus`). Look in `localStorage['mc-look']` (`clean` default, `terminal`).
 
@@ -20,5 +31,6 @@ Chosen in Settings, stored in `localStorage['mc-view']` (`overview` default, `fo
 - **Focus** (`src/focus/`): `.fleet[role="tablist"]` of `button.tile#host-tab-<index>`, panel `#host-panel`. Selection is `location.hash` = encoded host id. Keys: `←`/`→`, `1`–`9`. Incident → sets the hash and focuses that tab.
 
 ## Tests
+- `node-tests/timeline.test.js`: problem wording, durations, unobserved ends, and day grouping across midnight and clock changes.
 - `node-tests/incidents.test.js`: which hosts the header lists and the global-failure split.
 - `node-tests/focus.test.js`: hash selection, host keys, alert counts.
