@@ -1,6 +1,7 @@
 import { use, useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, Clock3, Server } from 'lucide-react'
 import { Availability } from '../Availability.jsx'
+import { deviceEntry } from '../live.js'
 import { deviceStatus } from '../polling.js'
 import { clock, deviceNotice, formatUptime, icons, showLabel } from '../device.js'
 import { alertCount, hostShortcut, selectedIndex } from './focus.js'
@@ -139,7 +140,7 @@ export function FocusView({ data, loading, error, live, history, reveal }) {
     // Only a new request moves focus; telemetry polls must not.
   }, [reveal])
   const index = selectedIndex(data.devices, hash)
-  const hosts = data.devices.map(device => hostData(device, Boolean(error), live[device.id], history[device.id]))
+  const hosts = data.devices.map(device => hostData(device, Boolean(error), deviceEntry(live, device.id), deviceEntry(history, device.id)))
   return <>
     {error && <div className="notice danger" role="alert">{error}</div>}
     {hosts.length ? <>
