@@ -544,6 +544,16 @@ def saved_after(devices, problems, at):
             or any(problem_last(record) > at for records in problems.values() for record in records))
 
 
+def problems_until(problems, now):
+    """The problems as they stood at ``now``; one that cleared later is still open."""
+    def cut(record):
+        gone = record["gone"] if record["gone"] is None or record["gone"] <= now else None
+        return {**record, "seen": min(record["seen"], now), "gone": gone, "end": record["end"] and gone}
+
+    return {device_id: [cut(record) for record in records if record["start"] <= now]
+            for device_id, records in problems.items()}
+
+
 def reject_constant(_value):
     raise ValueError("Invalid telemetry: non-finite JSON number")
 
@@ -789,6 +799,8 @@ class DeviceMonitor:
         if not refused and saved_after(data["devices"], problems, now + UPTIME_GAP_SECONDS):
             # Loading cuts or moves these times, so the next save would lose them if only the clock is wrong.
             refused.append("it has times after the current clock")
+            # Without this the next start would set the server's own new file aside too.
+            problems = problems_until(problems, now)
         if refused:
             LOGGER.warning("Cannot use all of the history at %s (%s); %s; continuing with what is valid",
                            self._history_path, "; ".join(refused), self._set_history_aside())

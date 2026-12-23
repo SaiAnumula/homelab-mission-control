@@ -705,6 +705,11 @@ class ProblemHistoryTests(unittest.TestCase):
             with self.subTest(saved=str(saved)[:80]), self.assertLogs(dashboard.LOGGER, "WARNING") as logs:
                 self.assertEqual(load(saved), loaded)
                 self.assertEqual((len(logs.output), kept()), (1, [saved]))
+            # The server's own new file is fine at the next start, even with the clock still behind.
+            self.monitor.save_history()
+            with self.assertNoLogs(dashboard.LOGGER, "WARNING"):
+                self.start()
+            self.assertEqual(kept(), [saved])
             for path in self.path.parent.glob("*.rejected-*"):
                 path.unlink()
         for bad in (None, [], {"pc": None}, {"pc": [None]}, {"pc": [{**record, "kind": "other"}]},
