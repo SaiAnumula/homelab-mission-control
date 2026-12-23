@@ -886,11 +886,15 @@ def _sysfs_degrees(path):
     return degrees if 0 <= degrees <= 135 else None
 
 
+CPU_HWMON_DRIVERS = frozenset({"coretemp", "k8temp", "k10temp", "zenpower", "via_cputemp"})
+
+
 @cache
 def temperature_sensors():
     """Return sysfs temperature files in the order they should be tried.
 
-    CPU-like thermal zones come first, then other zones, then hwmon inputs.
+    CPU-like thermal zones come first, then hwmon inputs from CPU drivers. Other
+    sensors, such as an SSD, Wi-Fi card or motherboard, are left out.
     Sensors are fixed once drivers load, so discovery runs once instead of
     globbing sysfs on every one-second live round.
     """
@@ -901,10 +905,19 @@ def temperature_sensors():
             z_type = type_path.read_text(errors="replace").strip().lower() if type_path.exists() else ""
         except OSError:
             continue
-        cpu_like = any(k in z_type for k in ("pkg", "core", "cpu", "k10", "soc"))
-        zones.append((not cpu_like, zone / "temp"))
-    zones.sort(key=lambda item: item[0])  # stable: keeps zone order within each group
-    return (*(path for _rank, path in zones), *Path("/sys/class/hwmon").glob("hwmon*/temp*_input"))
+        if any(k in z_type for k in ("pkg", "core", "cpu", "k10", "soc")):
+            zones.append(zone / "temp")
+    inputs = []
+    for path in Path("/sys/class/hwmon").glob("hwmon*/temp*_input"):
+        try:
+            driver = (path.parent / "name").read_text(errors="replace").strip()
+        except OSError:
+            continue
+        if driver in CPU_HWMON_DRIVERS:
+            inputs.append(path)
+    # temp1 is the package or control temperature; length first puts it ahead of temp10.
+    inputs.sort(key=lambda path: (path.parent.name, len(path.name), path.name))
+    return (*zones, *inputs)
 
 
 def system_temperature():

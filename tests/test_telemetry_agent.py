@@ -789,18 +789,29 @@ class ThermalAndGpuTests(unittest.TestCase):
         # Sensors are discovered once; later rounds only reread the same files.
         self.assertEqual(mock_glob.call_count, 2)
 
-    def test_system_temperature_prefers_cpu_zones_then_falls_back_to_hwmon(self):
-        def zone(z_type, reading):
-            files = {"type": Mock(**{"exists.return_value": True, "read_text.return_value": z_type}),
-                     "temp": Mock(**{"read_text.return_value": reading})}
-            return Mock(**{"__truediv__": Mock(side_effect=files.__getitem__), "__lt__": Mock(return_value=False)})
-        hwmon = Mock(**{"read_text.return_value": "61000"})
-        for zones, expected in (([zone("acpitz", "30000"), zone("x86_pkg_temp", "52000")], 52),
-                                ([zone("acpitz", "30000"), zone("x86_pkg_temp", "bad")], 30),
-                                ([zone("acpitz", "bad")], 61)):
-            with self.subTest(expected=expected):
+    def test_system_temperature_uses_only_cpu_sensors(self):
+        nvme, cpu = ("nvme", {"temp1_input": "71000"}), ("k10temp", {"temp10_input": "39000", "temp1_input": "45000"})
+        acpi, package = ("acpitz", "30000"), ("x86_pkg_temp", "52000")
+        for zones, chips, expected in (([acpi, package], [nvme, cpu], 52),
+                                       ([acpi, ("x86_pkg_temp", "bad")], [nvme, cpu], 45),
+                                       ([acpi], [nvme], None)):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as folder:
                 telemetry_agent.temperature_sensors.cache_clear()
-                with patch.object(telemetry_agent.Path, "glob", side_effect=[zones, [hwmon]]):
+                zone_paths, inputs = [], []
+                for index, (z_type, reading) in enumerate(zones):
+                    zone = Path(folder, f"thermal_zone{index}")
+                    zone.mkdir()
+                    (zone / "type").write_text(z_type)
+                    (zone / "temp").write_text(reading)
+                    zone_paths.append(zone)
+                for index, (name, readings) in enumerate(chips):
+                    chip = Path(folder, f"hwmon{index}")
+                    chip.mkdir()
+                    (chip / "name").write_text(name)
+                    for file, reading in readings.items():
+                        (chip / file).write_text(reading)
+                        inputs.append(chip / file)
+                with patch.object(telemetry_agent.Path, "glob", side_effect=[zone_paths, inputs]):
                     self.assertEqual(telemetry_agent.system_temperature(), expected)
 
     def test_invalid_utf8_in_a_sensor_file_reads_as_unknown(self):

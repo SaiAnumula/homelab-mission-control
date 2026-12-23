@@ -7,7 +7,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 ## Features
 
 - A device grid that fills the screen width
-- Meters for CPU, GPU, VRAM, memory, root disk, and temperature
+- Meters for CPU, GPU, VRAM, memory, root disk, and CPU temperature, which stays unavailable when Linux exposes no CPU sensor
 - Hardware details for CPU, GPU, VRAM, memory, storage, operating system, and uptime
 - Network receive and transmit rates, and disk read and write throughput
 - Live view refreshed every second: per-core CPU load, CPU, memory and network history graphs, load average, and the busiest processes
