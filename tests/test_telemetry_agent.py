@@ -211,6 +211,21 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual((drive["mount"], drive["usage"], drive["primary"]), ("/", 40, True))
 
     @patch.object(telemetry_agent, "drive_health", return_value="healthy")
+    @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 97, 3))
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_writable_root_outside_the_listed_disks_is_reported(self, run, _which, _usage, _health):
+        run.return_value = Completed(json.dumps({"blockdevices": [
+            {"name": "/dev/sda", "type": "disk", "size": 1000, "mountpoints": [None]},
+        ]}), 0)
+        for flags, expected in ((0, [("/", "critical"), ("/dev/sda", None)]),
+                                (os.ST_RDONLY, [("/dev/sda", None)])):
+            with self.subTest(flags=flags), \
+                    patch.object(telemetry_agent.os, "statvfs", return_value=Mock(f_flag=flags)):
+                self.assertEqual([(drive["device"], drive["usage_status"])
+                                  for drive in telemetry_agent.storage_details()], expected)
+
+    @patch.object(telemetry_agent, "drive_health", return_value="healthy")
     @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 10, 90))
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
     def test_invalid_utf8_in_command_output_keeps_the_drive(self, _which, _usage, _health):

@@ -330,7 +330,7 @@ Mission Control only reads service state. It never starts, stops, or restarts a 
 
 ## Storage and drive health
 
-The main storage meter shows the physical disk that holds `/`. Click the storage row on a card to list the device's other physical drives. The list skips virtual devices such as loop and zram disks. It shows unmounted physical disks with usage marked unavailable.
+The main storage meter shows the physical disk that holds `/`. Click the storage row on a card to list the device's other physical drives. The list skips virtual devices such as loop and zram disks. It shows unmounted physical disks with usage marked unavailable. If no listed disk is mounted at `/`, as with a ZFS root or in an LXC container, the meter shows a separate `Root filesystem` entry with the usage of `/`. A read-only `/` gets no entry, because an image-based system fills it by design.
 
 Drive sizes use decimal units, so a 2 TB drive shows as 2 TB. Memory capacity is rounded to a common installed-RAM size, while the usage meter uses the usable memory that Linux reports.
 
