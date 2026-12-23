@@ -701,6 +701,7 @@ class ProblemHistoryTests(unittest.TestCase):
         for saved, loaded in (({"devices": {"pc": [*spans, [DAY + 3600, DAY + 7200, True]]}, "problems": {"pc": [record]}}, (83.3, 1)),
                               ({"devices": {"pc": spans}, "problems": {"pc": [late]}}, (83.3, 1)),
                               ({"devices": {"pc": spans}, "problems": None}, (83.3, 0)),
+                              ({"devices": None, "problems": {"pc": [late]}}, (None, 1)),
                               ({"devices": None, "problems": None}, (None, 0))):
             with self.subTest(saved=str(saved)[:80]), self.assertLogs(dashboard.LOGGER, "WARNING") as logs:
                 self.assertEqual(load(saved), loaded)

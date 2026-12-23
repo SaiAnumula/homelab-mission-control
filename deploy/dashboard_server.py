@@ -799,9 +799,9 @@ class DeviceMonitor:
         if not refused and saved_after(data["devices"], problems, now + UPTIME_GAP_SECONDS):
             # Loading cuts or moves these times, so the next save would lose them if only the clock is wrong.
             refused.append("it has times after the current clock")
+        if refused:
             # Without this the next start would set the server's own new file aside too.
             problems = problems_until(problems, now)
-        if refused:
             LOGGER.warning("Cannot use all of the history at %s (%s); %s; continuing with what is valid",
                            self._history_path, "; ".join(refused), self._set_history_aside())
         with self._lock:
