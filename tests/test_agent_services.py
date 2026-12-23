@@ -30,6 +30,19 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual([s["id"] for s in services], ["failed.service", "slow.service", "denied.service"])
         self.assertEqual([s["state"] for s in services], ["failed", "unknown", "unknown"])
 
+    def test_machine_without_systemd_skips_the_default_unit_but_not_a_configured_one(self):
+        # systemctl can be missing, or installed without systemd running, as in a container.
+        for booted, outcome in ((True, FileNotFoundError("systemctl")),
+                                (False, [subprocess.CompletedProcess([], 1, "")])):
+            for environment, expected in (({}, []), ({"MISSION_CONTROL_SERVICES": "palworld.service"}, ["unknown"])):
+                with self.subTest(booted=booted, environment=environment), \
+                        patch.dict(os.environ, environment), \
+                        patch.object(agent.os.path, "isdir", return_value=booted), \
+                        patch.object(agent.subprocess, "run", side_effect=outcome):
+                    if not environment:
+                        os.environ.pop("MISSION_CONTROL_SERVICES", None)
+                    self.assertEqual([s["state"] for s in agent.monitored_services()], expected)
+
     def test_duplicate_names_do_not_duplicate_probes(self):
         with patch.dict(os.environ, {"MISSION_CONTROL_SERVICES": "fixture.service, fixture.service,,"}), patch.object(
             agent.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "LoadState=loaded\nActiveState=active\nSubState=running")

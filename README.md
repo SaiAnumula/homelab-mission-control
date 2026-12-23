@@ -313,7 +313,7 @@ A running container whose image defines no Docker `HEALTHCHECK` — Plex and Imm
 
 ## Systemd service monitoring
 
-The agent checks the units listed in `MISSION_CONTROL_SERVICES` and skips any that aren't installed. The default is `palworld.service`. To monitor other units, list them in the agent unit, separated by commas:
+The agent checks the units listed in `MISSION_CONTROL_SERVICES` and skips any that aren't installed. The default is `palworld.service`, which the agent checks only on machines running systemd. A unit you list yourself shows as unknown and marks the device DEGRADED if the agent can't check it. To monitor other units, list them in the agent unit, separated by commas:
 
 ```ini
 Environment=MISSION_CONTROL_SERVICES=palworld.service,minecraft.service

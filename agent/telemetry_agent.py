@@ -984,8 +984,12 @@ def io_rates():
 
 def monitored_services():
     """Read service states concurrently; a failed check stays visibly unknown."""
-    names = list(dict.fromkeys(item.strip() for item in os.environ.get(
-        "MISSION_CONTROL_SERVICES", "palworld.service"
+    configured = os.environ.get("MISSION_CONTROL_SERVICES")
+    # Nobody asked for the default unit, so a machine without systemd is not a failed check.
+    if configured is None and not os.path.isdir("/run/systemd/system"):
+        return []
+    names = list(dict.fromkeys(item.strip() for item in (
+        "palworld.service" if configured is None else configured
     ).split(",") if item.strip()))
 
     def check(name):
@@ -1006,6 +1010,8 @@ def monitored_services():
             return {"id": name, "name": fields.get("Description") or fallback["name"],
                     "state": fields.get("ActiveState", "unknown"),
                     "detail": fields.get("SubState", "unknown")}
+        except FileNotFoundError:
+            return None if configured is None else fallback
         except (OSError, subprocess.TimeoutExpired):
             return fallback
 
