@@ -969,19 +969,27 @@ class DeviceMonitor:
                                                         self._wall())
                 result.update(public_device(entry["device"]))
                 results.append(result)
-            return {"devices": results, "updatedAt": datetime.now(timezone.utc).isoformat()}
+            return {"devices": results, "problemsRevision": self._listed_problems()[1],
+                    "updatedAt": datetime.now(timezone.utc).isoformat()}
 
     def get_problems(self, devices):
         """Recorded problems of the configured devices, newest first."""
         with self._lock:
             self._sync(devices)
-            now = self._wall()
-            listed = [(device_id, record) for device_id, records in self._problems.items()
-                      for record in records if problem_listed(record)]
-            listed.sort(key=lambda item: item[1]["start"], reverse=True)
-            problems = [problem_summary(device_id, record, self._entries[device_id]["observed_at"], now)
-                        for device_id, record in listed]
-        return {"problems": problems, "updatedAt": datetime.now(timezone.utc).isoformat()}
+            problems, revision = self._listed_problems()
+        return {"problems": problems, "revision": revision, "updatedAt": datetime.now(timezone.utc).isoformat()}
+
+    def _listed_problems(self):
+        """The problems to show and a hash that changes with them; the caller holds the lock."""
+        now = self._wall()
+        listed = [(device_id, record) for device_id, records in self._problems.items()
+                  for record in records if problem_listed(record)]
+        listed.sort(key=lambda item: item[1]["start"], reverse=True)
+        problems = [problem_summary(device_id, record, self._entries[device_id]["observed_at"], now)
+                    for device_id, record in listed]
+        # Every check moves an ongoing problem's lastSeenAt, which is no news to the timeline.
+        lasting = [{**problem, "lastSeenAt": None} for problem in problems]
+        return problems, f"{zlib.crc32(json.dumps(lasting).encode()):08x}"
 
 
 DEVICE_MONITOR = DeviceMonitor(load=load_devices, history_path=UPTIME_HISTORY)

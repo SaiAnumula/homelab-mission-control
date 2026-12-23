@@ -450,20 +450,34 @@ class ProblemHistoryTests(unittest.TestCase):
         return [{key: seconds(value) if key in times else value for key, value in problem.items()}
                 for problem in self.monitor.get_problems([self.device])["problems"]]
 
+    def revision(self):
+        """The revision both endpoints agree on, which tells the page when to load the list again."""
+        revision = self.monitor.get([self.device])["problemsRevision"]
+        self.assertEqual(revision, self.monitor.get_problems([self.device])["revision"])
+        return revision
+
     def only(self, *fields):
         problem, = self.problems()
         return tuple(problem[field] for field in fields)
 
     def test_problem_opens_and_closes_with_the_checks_that_saw_it(self):
         self.run_for(100)
+        empty = self.revision()
         self.service()
-        self.run_for(200)
+        self.run_for(100)
+        self.assertEqual(self.revision(), empty)
+        self.run_for(50)
+        listed = self.revision()
+        self.assertNotEqual(listed, empty)
+        self.run_for(50)
+        self.assertEqual(self.revision(), listed)
         self.assertEqual(self.problems(), [{
             "device": "pc", "kind": "service", "subject": "web", "severity": "warning", "detail": "failed",
             "state": "ongoing", "start": 100, "end": None, "lastSeenAt": 290, "goneAt": None}])
         self.report()
         self.run_for(100)
         self.assertEqual(self.only("state", "start", "end", "lastSeenAt", "goneAt"), ("ended", 100, 300, 290, 300))
+        self.assertNotIn(self.revision(), (empty, listed))
         self.disk(85)
         self.run_for(200)
         self.assertEqual([problem["kind"] for problem in self.problems()], ["disk_usage", "service"])

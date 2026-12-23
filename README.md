@@ -157,7 +157,7 @@ The server saves the history to `uptime-history.json` in the same directory as t
       "lastSeenAt": "2026-01-10T04:09:50+00:00", "goneAt": "2026-01-10T04:10:00+00:00"
     }
   ],
-  "updatedAt": "2026-01-10T09:00:00+00:00"
+  "revision": "8c736521", "updatedAt": "2026-01-10T09:00:00+00:00"
 }
 ```
 
@@ -168,9 +168,10 @@ The server saves the history to `uptime-history.json` in the same directory as t
 - A problem that returns within 5 minutes of clearing continues the same entry, so an entry can include short healthy spells.
 - `severity` is the worst level reached, and `detail` goes with it. A disk that goes from warning to critical stays one entry. DOWN, a failing drive and critical disk usage are `critical`; everything else is `warning`.
 - STALE is not a problem, and the server records nothing during `offlineHours`.
+- `revision` changes when the list does, except for the `lastSeenAt` of an ongoing problem. `/api/devices` returns the same value as `problemsRevision`.
 - The server keeps at most 300 entries per device and drops the oldest finished ones first. It tracks at most 50 ongoing problems of each kind per device. It cuts names and details at 128 characters and doesn't store the text of an agent's own error message.
 
-The page loads the list when it opens and every 60 seconds while its tab is visible. If that fails, the timeline says so and the rest of the dashboard carries on. The timeline starts with up to three problems, ones still going first and then ones from today and yesterday, and **Show all** opens the rest. The Focus layout also lists the selected device's own problems.
+The page loads the list when it opens and every 60 seconds while its tab is visible. It also loads the list when `/api/devices` returns a new `problemsRevision`, so a change shows up with the next device poll. While a host is DOWN, STALE or DEGRADED and nothing is recorded, the timeline says that not every host is healthy. If loading fails, the timeline says so and the rest of the dashboard carries on. The timeline starts with up to three problems, ones still going first and then ones from today and yesterday, and **Show all** opens the rest. The Focus layout also lists the selected device's own problems.
 
 ### Browser polling
 

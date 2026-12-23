@@ -217,8 +217,8 @@ function ThresholdEditor({ value, onChange }) {
 function App() {
   const [themeMode, chooseTheme] = useTheme()
   const monitor = useExternalMonitor({ fetcher })
-  const problems = useProblems({ fetcher })
-  const [data, setData] = useState(/** @type {{ devices: Array<{id: string, name: string, online: boolean, checkedAt?: string}>, updatedAt?: string }} */ ({ devices: [] }))
+  const [data, setData] = useState(/** @type {{ devices: Array<{id: string, name: string, online: boolean, checkedAt?: string}>, updatedAt?: string, problemsRevision?: string }} */ ({ devices: [] }))
+  const problems = useProblems({ fetcher, revision: data.problemsRevision })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [pollDelay, setPollDelay] = useState(10000)
@@ -387,7 +387,7 @@ function App() {
       </div>
       <Incidents incidents={incidents} onReveal={id => setReveal({ id })}/>
     </header>
-    <Timeline state={problems.state} names={names}/>
+    <Timeline state={problems.state} names={names} healthy={healthy === count}/>
     <ExternalMonitorSection monitor={monitor} devices={devices} view={view} />
     <div className="mc-rule">
       <span>{stale ? 'STALE TELEMETRY' : 'TELEMETRY'}</span><i/>

@@ -1,6 +1,6 @@
 # Feature map
 
-Single page (`index.html` → `src/main.jsx`). The Python server serves `dist/`, `/api/devices` (10 s snapshot), `/api/live` (1 s metrics), `/api/problems` (7-day problem history, polled every 60 s), and `/api/monitor` (off-site probe snapshot when `MISSION_CONTROL_MONITOR_STATE` is set).
+Single page (`index.html` → `src/main.jsx`). The Python server serves `dist/`, `/api/devices` (10 s snapshot), `/api/live` (1 s metrics), `/api/problems` (7-day problem history, polled every 60 s and when `problemsRevision` in `/api/devices` changes), and `/api/monitor` (off-site probe snapshot when `MISSION_CONTROL_MONITOR_STATE` is set).
 
 ## Header (`src/main.jsx`, `src/chrome.css`, `src/alerts.css`)
 | Element | Selector | Notes |
@@ -21,7 +21,7 @@ Above the external monitor and both layouts. Wording, durations and day grouping
 | Timeline | `section.mc-tl[aria-labelledby="mc-tl-title"]` | Up to 3 problems (ongoing ones, then ones from today and yesterday), grouped in `.mc-tl-day` |
 | Entry | `li.mc-tl-entry` | Start, severity icon, `.mc-tl-what`, `.mc-tl-outcome` (`.mc-tl-open` when ongoing or unknown) |
 | Show all | `button.mc-tl-more` | Expands to a scrolling `.mc-tl-all` region |
-| Message | `.mc-tl-note[role="status"]` | Loading, no problems, failed, or a server without the endpoint |
+| Message | `.mc-tl-note[role="status"]` | Loading, no problems, nothing recorded while a host is unhealthy, failed, or a server without the endpoint |
 | Host problems | `section.mc-tl-host` | Focus only, in `#host-panel` below the metrics |
 
 ## Layouts

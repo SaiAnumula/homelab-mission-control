@@ -119,7 +119,7 @@ function Host({ host, index, problems }) {
       {outdated && Number.isFinite(Date.parse(device.lastGoodAt ?? '')) && ` Last telemetry ${new Date(device.lastGoodAt).toLocaleString()}`}
     </div>}
     <Metrics {...host} />
-    <HostProblems report={problems} device={device.id} />
+    <HostProblems report={problems} device={device.id} status={status} />
     <Inventory device={device} />
     {device.agent_hash && <div className="agent">Agent {device.agent_hash}</div>}
   </article>

@@ -4,7 +4,7 @@
  *   state: 'ongoing' | 'ended' | 'unknown',
  *   start: string, end: string | null, lastSeenAt: string, goneAt: string | null,
  * }} Problem
- * @typedef {{ problems: Problem[], updatedAt: string }} ProblemReport
+ * @typedef {{ problems: Problem[], updatedAt: string, revision?: string }} ProblemReport
  * @typedef {ReturnType<typeof createCalendar>} Calendar
  */
 
