@@ -197,6 +197,7 @@ class ExternalMonitorTests(unittest.TestCase):
         ping, post = sender.call_args_list
         self.assertEqual(ping.args[0], watchdog)
         self.assertEqual(post.args[0].full_url, "https://discord.example/hook?thread_id=7&wait=true")
+        self.assertRegex(post.args[0].get_header("User-agent"), r"^DiscordBot \(https://\S+, \S+\)$")
         sent = json.loads(post.args[0].data)
         self.assertEqual(sent["allowed_mentions"], {"parse": []})
         self.assertEqual(sent["embeds"][0]["timestamp"], "2026-01-01T22:02:00Z")

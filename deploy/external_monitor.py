@@ -30,6 +30,8 @@ HISTORY_LIMIT = 200
 QUEUE_LIMIT = 256
 AGENT = "agent"
 CONFIG_ERROR = 78
+# Discord requires this format: https://docs.discord.com/developers/reference#user-agent
+DISCORD_USER_AGENT = "DiscordBot (https://github.com/SaiAnumula/homelab-mission-control, 1.0.0)"
 
 
 class InvalidState(ValueError):
@@ -416,7 +418,8 @@ def deliver(state, save, config, now, webhook, watchdog, request=request_status)
         return
     for payload in state["outbox"][:8]:
         message = urllib.request.Request(webhook, data=json.dumps(payload).encode(),
-                                         headers={"Content-Type": "application/json"})
+                                         headers={"Content-Type": "application/json",
+                                                  "User-Agent": DISCORD_USER_AGENT})
         code, headers, _ = request(message, timeout)
         if code is not None and 200 <= code < 300:
             del state["outbox"][0]
