@@ -254,6 +254,30 @@ class ExternalMonitorTests(unittest.TestCase):
         self.assertEqual(len(self.state["outbox"]), 3)
         self.assertEqual(self.state["outbox"][2]["embeds"][0]["title"], "home | Host reachable again")
 
+    def test_host_still_down_after_offline_hours_alerts_once_after_shared_outage(self):
+        self.config["hosts"]["home"]["hours"] = "22:03-07:00"
+        down = {"agent": None, "photos": None, "dashboard": None}
+        self.step(**down, peer=None)
+        self.step(**down, peer=None)
+        self.step(**down)
+        self.step(**down)
+        self.assertEqual([m["embeds"][0]["title"] for m in self.state["outbox"]],
+                         ["Monitor-side or shared network outage", "Shared outage recovery"])
+        monitor.save_state(self.path, self.state)
+        self.state = monitor.load_state(self.path)
+        self.step(**down, seconds=9 * 3600)
+        self.assertEqual(len(self.state["outbox"]), 2)
+        for _ in range(3):
+            self.step(**down)
+        self.assertEqual(len(self.state["outbox"]), 3)
+        self.assertEqual(self.state["outbox"][-1]["embeds"][0]["title"], "home | Host unreachable")
+        # The next offline window must not repeat an alert that was already sent.
+        report = self.step(**down, seconds=16 * 3600)
+        self.assertEqual(report["hosts"]["home"]["status"], "expected_offline")
+        self.step(**down, seconds=9 * 3600)
+        self.step(**down)
+        self.assertEqual(len(self.state["outbox"]), 3)
+
     def test_dashboard_contract_filters_internal_state_and_reports_staleness(self):
         self.step()
         handler = object.__new__(dashboard_server.Handler)

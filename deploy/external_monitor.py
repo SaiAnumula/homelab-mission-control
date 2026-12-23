@@ -314,6 +314,12 @@ def queue_notifications(state, changed, expected, reachable, now, recovery_thres
              "Shared outage recovery" if recovered else "Shared outage monitoring ended")
     color = 0xb9770e if still_down else 0x278354
     state["outbox"].append(discord_embed(title, "\n".join(lines), color, now))
+    # The closing message does not say these hosts are down, so alert if they still are
+    # when they are next expected online.
+    for host_id in covered - active:
+        host = state["hosts"].get(host_id)
+        if host and host["incident"] and host["incident"]["transitions"][-1]["kind"] == "host_unreachable":
+            host["alertWhenExpected"] = True
     state["sharedOutage"] = None
 
 
@@ -375,8 +381,11 @@ def record_round(state, config, observations, now, *, resumed, discord, watchdog
             return count >= config["failureThreshold"] and now - since >= config["graceSeconds"]
 
         incident = advance_incident(host, key, is_up, checks, failing, pending, now, ready, recovery_threshold)
+        if incident is None and host.get("alertWhenExpected") and not is_up and ready(pending[""]):
+            incident = host["incident"]
         if incident is None:
             continue
+        host.pop("alertWhenExpected", None)
         if incident["endedAt"] is not None:
             state["history"].append(incident)
             host["incident"] = None
