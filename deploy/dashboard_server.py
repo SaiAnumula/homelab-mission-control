@@ -66,6 +66,7 @@ DOWN_AFTER_SECONDS = 10
 # Picks up devices.json edits without a restart; browser reads also resync.
 DEVICE_RELOAD_SECONDS = 30
 HISTORY_SAVE_SECONDS = 60
+MAX_REJECTED_HISTORIES = 5
 MAX_RESPONSE_BYTES = 1024 * 1024
 PUBLIC_DEVICE_FIELDS = ("id", "name", "label", "type", "accent")
 # Minimum spacing between the starts of live fetches to one device; below the
@@ -761,27 +762,49 @@ class DeviceMonitor:
     def load_history(self):
         if self._history_path is None:
             return
-        data = {"devices": {}}
+        now = self._wall()
+        data, refused = {"devices": {}}, []
         try:
             data = json.loads(self._history_path.read_text())
         except FileNotFoundError:
             LOGGER.warning("No uptime history at %s; starting fresh", self._history_path)
-        except (OSError, UnicodeError, ValueError, RecursionError) as error:
-            LOGGER.warning("Unreadable uptime history at %s (%s); starting fresh", self._history_path, error)
+        except (OSError, UnicodeError, ValueError, OverflowError, RecursionError) as error:
+            refused.append(str(error))
+
+        def parse_part(parse):
+            try:
+                return parse(data, now)
+            except (ValueError, OverflowError) as error:
+                refused.append(str(error))
+                return {}
+
         # Parsed apart, so damage to one history does not cost the other.
-        history = self._parse_saved(parse_uptime_history, data, "uptime")
-        problems = self._parse_saved(parse_problem_history, data, "problem")
+        history, problems = parse_part(parse_uptime_history), parse_part(parse_problem_history)
+        if refused:
+            LOGGER.warning("Cannot use all of the history at %s (%s); %s; continuing with what is valid",
+                           self._history_path, "; ".join(refused), self._set_history_aside())
         with self._lock:
             self._history = history
             self._problems = problems
             self._recorded = set()
 
-    def _parse_saved(self, parse, data, label):
+    def _set_history_aside(self):
+        """Move a rejected history out of the next save's way and return what happened, for the log."""
+        prefix = self._history_path.name + ".rejected-"
         try:
-            return parse(data, self._wall())
-        except (ValueError, OverflowError) as error:
-            LOGGER.warning("Invalid %s history in %s (%s); starting fresh", label, self._history_path, error)
-            return {}
+            # Named after its last save, because the clock may be wrong now.
+            saved = datetime.fromtimestamp(self._history_path.stat().st_mtime, timezone.utc)
+            kept = self._history_path.with_name(f"{prefix}{saved:%Y%m%dT%H%M%S.%fZ}")
+            os.replace(self._history_path, kept)
+        except (OSError, ValueError, OverflowError) as error:
+            return f"could not set it aside: {error}"
+        try:
+            others = sorted(path for path in self._history_path.parent.glob(prefix + "*") if path != kept)
+            for old in others[:max(0, len(others) + 1 - MAX_REJECTED_HISTORIES)]:
+                old.unlink()
+        except OSError as error:
+            return f"moved it to {kept}, but could not remove older copies: {error}"
+        return f"moved it to {kept}"
 
     def save_history(self):
         """Write the history atomically, so a crash mid-write leaves the previous file intact."""

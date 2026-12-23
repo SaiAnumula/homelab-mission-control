@@ -2,6 +2,7 @@ from tests import safety  # noqa: F401; no live monitoring
 
 import io
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -391,6 +392,14 @@ class UptimeHistoryTests(unittest.TestCase):
                 path.write_text(corrupt)
                 with self.subTest(corrupt=corrupt[:30]), self.assertLogs(dashboard.LOGGER, "WARNING"):
                     self.assertIsNone(monitor().get([DEVICE])["devices"][0]["availability"]["percent"])
+                self.assertIn(corrupt, [kept.read_text() for kept in path.parent.glob("*.rejected-*")])
+                self.assertFalse(path.exists())
+            for attempt in range(dashboard.MAX_REJECTED_HISTORIES + 1):
+                path.write_text(f"{{broken {attempt}")
+                os.utime(path, (DAY + attempt, DAY + attempt))
+                with self.assertLogs(dashboard.LOGGER, "WARNING"):
+                    monitor()
+            self.assertEqual(len(list(path.parent.iterdir())), dashboard.MAX_REJECTED_HISTORIES)
             # Deep nesting overflows the decoder only on a small enough stack, so raise it directly.
             with patch.object(dashboard.json, "loads", side_effect=RecursionError("too deep")), \
                     self.assertLogs(dashboard.LOGGER, "WARNING"):
@@ -683,6 +692,17 @@ class ProblemHistoryTests(unittest.TestCase):
         with self.assertNoLogs(dashboard.LOGGER, "WARNING"):
             self.assertEqual(load({"devices": {"pc": spans}}), (83.3, 0))
             self.assertEqual(load({"devices": {"pc": spans}, "problems": {"pc": [record]}}), (83.3, 1))
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        def kept():
+            return [json.loads(path.read_text()) for path in self.path.parent.glob("*.rejected-*")]
+        # One part refused, and both refused: each file is kept whole, once.
+        for saved, loaded in (({"devices": {"pc": spans}, "problems": None}, (83.3, 0)),
+                              ({"devices": None, "problems": None}, (None, 0))):
+            with self.subTest(saved=str(saved)[:80]), self.assertLogs(dashboard.LOGGER, "WARNING") as logs:
+                self.assertEqual(load(saved), loaded)
+                self.assertEqual((len(logs.output), kept()), (1, [saved]))
+            for path in self.path.parent.glob("*.rejected-*"):
+                path.unlink()
         for bad in (None, [], {"pc": None}, {"pc": [None]}, {"pc": [{**record, "kind": "other"}]},
                     {"pc": [{**record, "severity": 1}]}, {"pc": [{**record, "subject": "x" * 1000}]},
                     {"pc": [{**record, "seen": DAY - 901}]}, {"pc": [{**record, "end": DAY - 600}]},
