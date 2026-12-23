@@ -65,6 +65,7 @@ DOWN_AFTER_SECONDS = 10
 # Picks up devices.json edits without a restart; browser reads also resync.
 DEVICE_RELOAD_SECONDS = 30
 HISTORY_SAVE_SECONDS = 60
+MAX_REJECTED_HISTORIES = 5
 MAX_RESPONSE_BYTES = 1024 * 1024
 PUBLIC_DEVICE_FIELDS = ("id", "name", "label", "type", "accent")
 # Minimum spacing between the starts of live fetches to one device; below the
@@ -576,11 +577,30 @@ class DeviceMonitor:
             LOGGER.warning("No uptime history at %s; starting fresh", self._history_path)
             history = {}
         except (OSError, UnicodeError, ValueError, OverflowError, RecursionError) as error:
-            LOGGER.warning("Unreadable uptime history at %s (%s); starting fresh", self._history_path, error)
+            LOGGER.warning("Unreadable uptime history at %s (%s); %s; starting fresh",
+                           self._history_path, error, self._set_history_aside())
             history = {}
         with self._lock:
             self._history = history
             self._recorded = set()
+
+    def _set_history_aside(self):
+        """Move a rejected history out of the next save's way and return what happened, for the log."""
+        prefix = self._history_path.name + ".rejected-"
+        try:
+            # Named after its last save, because the clock may be wrong now.
+            saved = datetime.fromtimestamp(self._history_path.stat().st_mtime, timezone.utc)
+            kept = self._history_path.with_name(f"{prefix}{saved:%Y%m%dT%H%M%S.%fZ}")
+            os.replace(self._history_path, kept)
+        except (OSError, ValueError, OverflowError) as error:
+            return f"could not set it aside: {error}"
+        try:
+            others = sorted(path for path in self._history_path.parent.glob(prefix + "*") if path != kept)
+            for old in others[:max(0, len(others) + 1 - MAX_REJECTED_HISTORIES)]:
+                old.unlink()
+        except OSError as error:
+            return f"moved it to {kept}, but could not remove older copies: {error}"
+        return f"moved it to {kept}"
 
     def save_history(self):
         """Write the history atomically, so a crash mid-write leaves the previous file intact."""

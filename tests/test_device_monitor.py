@@ -1,6 +1,7 @@
 from tests import safety  # noqa: F401; no live monitoring
 
 import io
+import os
 import tempfile
 import threading
 import unittest
@@ -390,6 +391,14 @@ class UptimeHistoryTests(unittest.TestCase):
                 path.write_text(corrupt)
                 with self.subTest(corrupt=corrupt[:30]), self.assertLogs(dashboard.LOGGER, "WARNING"):
                     self.assertIsNone(monitor().get([DEVICE])["devices"][0]["availability"]["percent"])
+                self.assertIn(corrupt, [kept.read_text() for kept in path.parent.glob("*.rejected-*")])
+                self.assertFalse(path.exists())
+            for attempt in range(dashboard.MAX_REJECTED_HISTORIES + 1):
+                path.write_text(f"{{broken {attempt}")
+                os.utime(path, (DAY + attempt, DAY + attempt))
+                with self.assertLogs(dashboard.LOGGER, "WARNING"):
+                    monitor()
+            self.assertEqual(len(list(path.parent.iterdir())), dashboard.MAX_REJECTED_HISTORIES)
             # Deep nesting overflows the decoder only on a small enough stack, so raise it directly.
             with patch.object(dashboard.json, "loads", side_effect=RecursionError("too deep")), \
                     self.assertLogs(dashboard.LOGGER, "WARNING"):
