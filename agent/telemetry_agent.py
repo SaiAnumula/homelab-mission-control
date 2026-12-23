@@ -244,9 +244,14 @@ def nvidia_smi():
 def gpu_metrics(nvidia=None):
     """Return (load_percent, vram_used_bytes, vram_total_bytes), each possibly None.
 
-    Linux sysfs (AMD) comes first. nvidia-smi fills what sysfs lacks and runs
-    at most once: pass an earlier nvidia_smi() result to reuse it.
+    If nvidia-smi reads a GPU, all three values are its own, to match the name
+    gpu_details() reports. Otherwise they come from Linux sysfs (AMD). Pass an
+    earlier nvidia_smi() result to reuse it.
     """
+    if nvidia is None:
+        nvidia = nvidia_smi()
+    if nvidia:
+        return nvidia["load"], nvidia["vram_used"], nvidia["vram_total"]
     load = None
     for metric in Path("/sys/class/drm").glob("card[0-9]*/device/gpu_busy_percent"):
         try:
@@ -271,13 +276,6 @@ def gpu_metrics(nvidia=None):
             if card_total > 0:
                 used, total = card_used, card_total
                 break
-    if load is None or total is None:
-        if nvidia is None:
-            nvidia = nvidia_smi()
-        if load is None:
-            load = nvidia.get("load")
-        if total is None:
-            used, total = nvidia.get("vram_used"), nvidia.get("vram_total")
     return load, used, total
 
 

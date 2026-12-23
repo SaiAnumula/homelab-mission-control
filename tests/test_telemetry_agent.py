@@ -882,7 +882,7 @@ class ThermalAndGpuTests(unittest.TestCase):
 
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/nvidia-smi")
     @patch.object(telemetry_agent.subprocess, "run")
-    def test_gpu_metrics_skips_nvidia_smi_when_sysfs_answers(self, run, _which):
+    def test_gpu_metrics_prefers_the_nvidia_card_over_sysfs(self, run, _which):
         from unittest.mock import MagicMock
         busy = MagicMock()
         busy.read_text.return_value = "42"
@@ -891,9 +891,13 @@ class ThermalAndGpuTests(unittest.TestCase):
         files["mem_info_vram_used"].read_text.return_value = "1024"
         files["mem_info_vram_total"].read_text.return_value = "4096"
         card.__truediv__.side_effect = files.__getitem__
-        with patch.object(telemetry_agent.Path, "glob", side_effect=[[busy], [card]]):
-            self.assertEqual(telemetry_agent.gpu_metrics(), (42, 1024, 4096))
-        run.assert_not_called()
+        for result, expected in ((Completed("RTX, 98, 2, 8\n", 0), (98, 2 * 2**20, 8 * 2**20)),
+                                 (Completed("RTX, [N/A], 2, 8\n", 0), (None, 2 * 2**20, 8 * 2**20)),
+                                 (Completed("", 9), (42, 1024, 4096))):
+            with self.subTest(result=result), \
+                    patch.object(telemetry_agent.Path, "glob", side_effect=[[busy], [card]]):
+                run.return_value = result
+                self.assertEqual(telemetry_agent.gpu_metrics(), expected)
 
 
 class ContainerAndIoTests(unittest.TestCase):
