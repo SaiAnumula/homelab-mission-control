@@ -28,8 +28,11 @@ LOG = logging.getLogger(__name__)
 WINDOW = 86400
 HISTORY_LIMIT = 200
 QUEUE_LIMIT = 256
+PROBE_WORKERS = 24
 AGENT = "agent"
 CONFIG_ERROR = 78
+# Discord requires this format: https://docs.discord.com/developers/reference#user-agent
+DISCORD_USER_AGENT = "DiscordBot (https://github.com/SaiAnumula/homelab-mission-control, 1.0.0)"
 
 
 class InvalidState(ValueError):
@@ -102,7 +105,7 @@ def request_status(request, timeout, read_body=False):
 
 
 def probe_endpoints(config):
-    with ThreadPoolExecutor(max_workers=24) as pool:
+    with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
         jobs = {
             host: {service: pool.submit(request_status, url, config["timeoutSeconds"])
                    for service, url in spec["urls"].items()}
@@ -110,6 +113,17 @@ def probe_endpoints(config):
         }
         return {host: {service: job.result()[0] for service, job in checks.items()}
                 for host, checks in jobs.items()}
+
+
+def longest_gap(config):
+    """Return how many seconds apart two rounds can finish and still count as consecutive.
+
+    Timeouts can make a round outlast the interval: one per batch of checks, then one
+    each for the watchdog ping and the Discord request.
+    """
+    checks = sum(len(spec["urls"]) for spec in config["hosts"].values())
+    slow_round = (math.ceil(checks / PROBE_WORKERS) + 2) * config["timeoutSeconds"]
+    return 2 * max(config["intervalSeconds"], slow_round)
 
 
 TRANSITION_KINDS = frozenset({"host_unreachable", "service_degradation", "recovered", "monitoring_removed"})
@@ -413,13 +427,19 @@ def queue_notifications(state, changed, expected, reachable, now, recovery_thres
              "Shared outage recovery" if recovered else "Shared outage monitoring ended")
     color = 0xb9770e if still_down else 0x278354
     state["outbox"].append(discord_embed(title, "\n".join(lines), color, now))
+    # The closing message does not say these hosts are down, so alert if they still are
+    # when they are next expected online.
+    for host_id in covered - active:
+        host = state["hosts"].get(host_id)
+        if host and host["incident"] and host["incident"]["transitions"][-1]["kind"] == "host_unreachable":
+            host["alertWhenExpected"] = True
     state["sharedOutage"] = None
 
 
 def record_round(state, config, observations, now, *, resumed, discord, watchdog):
     old_at = state.get("report", {}).get("health", {}).get("lastCompletedAt")
     interval = config["intervalSeconds"]
-    continuous = resumed and old_at is not None and 0 < now - old_at <= 2 * interval
+    continuous = resumed and old_at is not None and 0 < now - old_at <= longest_gap(config)
     if not continuous:
         for host in state["hosts"].values():
             host["pending"] = {}
@@ -474,8 +494,11 @@ def record_round(state, config, observations, now, *, resumed, discord, watchdog
             return count >= config["failureThreshold"] and now - since >= config["graceSeconds"]
 
         incident = advance_incident(host, key, is_up, checks, failing, pending, now, ready, recovery_threshold)
+        if incident is None and host.get("alertWhenExpected") and not is_up and ready(pending[""]):
+            incident = host["incident"]
         if incident is None:
             continue
+        host.pop("alertWhenExpected", None)
         if incident["endedAt"] is not None:
             state["history"].append(incident)
             host["incident"] = None
@@ -517,7 +540,8 @@ def deliver(state, save, config, now, webhook, watchdog, request=request_status)
         return
     for payload in state["outbox"][:8]:
         message = urllib.request.Request(webhook, data=json.dumps(payload).encode(),
-                                         headers={"Content-Type": "application/json"})
+                                         headers={"Content-Type": "application/json",
+                                                  "User-Agent": DISCORD_USER_AGENT})
         code, headers, _ = request(message, timeout)
         if code is not None and 200 <= code < 300:
             del state["outbox"][0]
