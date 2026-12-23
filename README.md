@@ -235,6 +235,8 @@ agent/install.sh --host 127.0.0.1 --port 4300
 
 The drop-in is rewritten on each run, so pass `--host` and `--port` again when you update.
 
+Put every other setting in your own drop-in with `systemctl --user edit mission-control-agent.service`, which the script leaves alone. Don't edit the unit file itself, because an update replaces it. If the script finds an edited unit, it saves the old file next to it as `mission-control-agent.service.backup-<timestamp>` and prints how to restore your settings.
+
 Manual setup, without the script: copy the two files to the paths above, `chmod 755` the agent, then run `systemctl --user daemon-reload` and `systemctl --user enable --now mission-control-agent.service`. Settings go in a drop-in from `systemctl --user edit mission-control-agent.service`, for example:
 
 ```ini
@@ -313,16 +315,16 @@ A running container whose image defines no Docker `HEALTHCHECK` — Plex and Imm
 
 ## Systemd service monitoring
 
-The agent checks the units listed in `MISSION_CONTROL_SERVICES` and skips any that aren't installed. The default is `palworld.service`. To monitor other units, list them in the agent unit, separated by commas:
+The agent checks the units listed in `MISSION_CONTROL_SERVICES` and skips any that aren't installed. The default is `palworld.service`. To monitor other units, list them in a drop-in with `systemctl --user edit mission-control-agent.service`, separated by commas:
 
 ```ini
+[Service]
 Environment=MISSION_CONTROL_SERVICES=palworld.service,minecraft.service
 ```
 
-After editing the unit, reload and restart the agent:
+Then restart the agent. This applies to every setting you add to the drop-in:
 
 ```bash
-systemctl --user daemon-reload
 systemctl --user restart mission-control-agent.service
 ```
 
@@ -336,15 +338,15 @@ Drive sizes use decimal units, so a 2 TB drive shows as 2 TB. Memory capacity is
 
 Drive inventory, capacity, and usage work without SMART. If `smartctl` is installed and the agent user can read the drives, each drive shows its overall SMART result. Otherwise it shows `SMART N/A`.
 
-The agent checks each drive's SMART health once every 10 minutes and reuses that result in between. A drive that starts failing can take up to 10 minutes to show it. To change the interval, set `MISSION_CONTROL_SMART_INTERVAL` in the agent unit, in seconds. Values below 60 or that are not numbers are ignored with a warning on stderr, and the default applies. The agent runs `smartctl` with `-n standby`, so it never spins up a sleeping drive. A sleeping drive keeps its last result, or shows `SMART N/A` if it was asleep since the agent started.
+The agent checks each drive's SMART health once every 10 minutes and reuses that result in between. A drive that starts failing can take up to 10 minutes to show it. To change the interval, set `MISSION_CONTROL_SMART_INTERVAL`, in seconds, in a drop-in with `systemctl --user edit mission-control-agent.service`. Values below 60 or that are not numbers are ignored with a warning on stderr, and the default applies. The agent runs `smartctl` with `-n standby`, so it never spins up a sleeping drive. A sleeping drive keeps its last result, or shows `SMART N/A` if it was asleep since the agent started.
 
 The agent runs at most eight SMART probes at once, each with a 4-second timeout. With many or slow drives, a collection that probes every drive can still exceed the dashboard's timeout. Later requests use the cached result. A drive shows warning or failing only when the drive itself reports it. A result the agent can't read shows `SMART N/A`.
 
-Every mounted drive is also checked against disk pressure thresholds: 80% used is a warning and 90% is critical, marking the device DEGRADED and coloring the drive's usage in the card. The ceilings match the remediation playbook, not the cosmetic bar colors. To change them, set `MISSION_CONTROL_DISK_WARNING_PCT` and `MISSION_CONTROL_DISK_CRITICAL_PCT` in the agent unit. Older agents that only report a usage number get the same evaluation from the server, so mixed versions behave identically.
+Every mounted drive is also checked against disk pressure thresholds: 80% used is a warning and 90% is critical, marking the device DEGRADED and coloring the drive's usage in the card. The ceilings match the remediation playbook, not the cosmetic bar colors. To change them, set `MISSION_CONTROL_DISK_WARNING_PCT` and `MISSION_CONTROL_DISK_CRITICAL_PCT` in a drop-in with `systemctl --user edit mission-control-agent.service`. Older agents that only report a usage number get the same evaluation from the server, so mixed versions behave identically.
 
 On Btrfs hosts with the `btrfs` binary installed, the agent also reads `btrfs device stats` for each mounted filesystem once per collection. The probe needs no root and runs with a 3-second timeout; SMART reports a dying disk, while these counters report a filesystem whose errors are climbing on a healthy one. Non-zero counters mark the device DEGRADED and render a BTRFS section with the per-counter breakdown. A missing binary, an unreadable mount, or a host without Btrfs shows nothing or an explicit unavailable, never a clean zero the agent did not read. A mount with errors also shows when they were last detected. That time is whichever is later, the last time the agent saw a counter climb or the newest kernel journal error that names the mount's device, such as `BTRFS error (device sda1): ...`. The agent reads the journal at most once a minute by default. It ignores the counter summary the kernel logs whenever a filesystem with past errors is mounted, so a reboot does not count as a new error.
 
-The agent also scans the kernel journal (`journalctl -k`) for Btrfs error messages, at most once every 60 seconds. To change that interval, set `MISSION_CONTROL_BTRFS_JOURNAL_INTERVAL` in the agent unit, in seconds. The agent keeps Btrfs state between runs in `~/.cache/mission-control/btrfs-state.json`, or under `$XDG_CACHE_HOME/mission-control/` when that is set. To store it elsewhere, set `MISSION_CONTROL_BTRFS_STATE_FILE` to a file path. If the file can't be read or written, the agent carries on without it.
+The agent also scans the kernel journal (`journalctl -k`) for Btrfs error messages, at most once every 60 seconds. To change that interval, set `MISSION_CONTROL_BTRFS_JOURNAL_INTERVAL`, in seconds, in a drop-in with `systemctl --user edit mission-control-agent.service`. The agent keeps Btrfs state between runs in `~/.cache/mission-control/btrfs-state.json`, or under `$XDG_CACHE_HOME/mission-control/` when that is set. To store it elsewhere, set `MISSION_CONTROL_BTRFS_STATE_FILE` to a file path in the same drop-in. If the file can't be read or written, the agent carries on without it.
 
 Install smartmontools with the host's package manager:
 
@@ -364,9 +366,10 @@ smartctl -n standby -H -j /dev/sda
 
 Some systems allow drive diagnostics only for root, even with `smartctl` installed. Don't give the agent unrestricted sudo just for SMART data. If you need health reporting, use narrow device permissions or a sudo rule an administrator has reviewed. Mission Control treats missing health data as normal.
 
-On a dedicated Linux host, the agent can call `smartctl` through non-interactive sudo:
+On a dedicated Linux host, the agent can call `smartctl` through non-interactive sudo. Add this with `systemctl --user edit mission-control-agent.service`:
 
 ```ini
+[Service]
 Environment=MISSION_CONTROL_SMARTCTL_SUDO=1
 ```
 

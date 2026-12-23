@@ -18,6 +18,8 @@ then enables and (re)starts it. Safe to run again to update in place.
 
 Host and port are rewritten on every run, so pass them again when updating.
 An installed token is kept until you replace it with --token-file.
+Put other settings in a drop-in with "systemctl --user edit", which this script
+leaves alone. An edited unit file is backed up next to itself, then replaced.
 EOF
 }
 
@@ -52,6 +54,19 @@ dropin_dir="$unit_dir/$unit.d"
 token_env="$config_home/mission-control/agent-token.env"
 
 install -D -m 755 "$src_dir/telemetry_agent.py" "$data_dir/telemetry_agent.py"
+if [[ -f "$unit_dir/$unit" ]] && ! cmp -s "$src_dir/$unit" "$unit_dir/$unit"; then
+  backup="$unit_dir/$unit.backup-$(date +%Y%m%d-%H%M%S)"
+  cp -p --backup=numbered "$unit_dir/$unit" "$backup"
+  cat >&2 <<EOF
+The installed $unit differs from this version, so it is being replaced.
+The old file is saved as:
+  $backup
+Settings you added to it no longer apply. To restore them, run
+  systemctl --user edit $unit
+and add those lines under [Service]. That drop-in survives updates. Then run
+  systemctl --user restart $unit
+EOF
+fi
 install -D -m 644 "$src_dir/$unit" "$unit_dir/$unit"
 
 if [[ -n "$token_file" ]]; then
