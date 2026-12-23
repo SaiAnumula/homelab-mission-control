@@ -235,7 +235,7 @@ agent/install.sh --host 127.0.0.1 --port 4300
 
 The drop-in is rewritten on each run, so pass `--host` and `--port` again when you update.
 
-Put every other setting in your own drop-in with `systemctl --user edit mission-control-agent.service`, which the script leaves alone. Don't edit the unit file itself, because an update replaces it. If the script finds an edited unit, it saves the old file next to it as `mission-control-agent.service.backup-<timestamp>` and prints how to restore your settings.
+Put every other setting in your own drop-in with `systemctl --user edit mission-control-agent.service`, which the script leaves alone. A change there takes effect after `systemctl --user restart mission-control-agent.service`. Don't edit the unit file itself, because an update replaces it. If the script finds an edited unit, it saves the old file next to it as `mission-control-agent.service.backup-<timestamp>` and prints how to restore your settings.
 
 Manual setup, without the script: copy the two files to the paths above, `chmod 755` the agent, then run `systemctl --user daemon-reload` and `systemctl --user enable --now mission-control-agent.service`. Settings go in the same kind of drop-in, for example:
 
@@ -320,12 +320,6 @@ The agent checks the units listed in `MISSION_CONTROL_SERVICES` and skips any th
 ```ini
 [Service]
 Environment=MISSION_CONTROL_SERVICES=palworld.service,minecraft.service
-```
-
-Then restart the agent. This applies to every setting you add to the drop-in:
-
-```bash
-systemctl --user restart mission-control-agent.service
 ```
 
 Mission Control only reads service state. It never starts, stops, or restarts a service.
