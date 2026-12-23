@@ -28,6 +28,7 @@ LOG = logging.getLogger(__name__)
 WINDOW = 86400
 HISTORY_LIMIT = 200
 QUEUE_LIMIT = 256
+PROBE_WORKERS = 24
 AGENT = "agent"
 CONFIG_ERROR = 78
 # Discord requires this format: https://docs.discord.com/developers/reference#user-agent
@@ -104,7 +105,7 @@ def request_status(request, timeout, read_body=False):
 
 
 def probe_endpoints(config):
-    with ThreadPoolExecutor(max_workers=24) as pool:
+    with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
         jobs = {
             host: {service: pool.submit(request_status, url, config["timeoutSeconds"])
                    for service, url in spec["urls"].items()}
@@ -112,6 +113,17 @@ def probe_endpoints(config):
         }
         return {host: {service: job.result()[0] for service, job in checks.items()}
                 for host, checks in jobs.items()}
+
+
+def longest_gap(config):
+    """Return how many seconds apart two rounds can finish and still count as consecutive.
+
+    Timeouts can make a round outlast the interval: one per batch of checks, then one
+    each for the watchdog ping and the Discord request.
+    """
+    checks = sum(len(spec["urls"]) for spec in config["hosts"].values())
+    slow_round = (math.ceil(checks / PROBE_WORKERS) + 2) * config["timeoutSeconds"]
+    return 2 * max(config["intervalSeconds"], slow_round)
 
 
 def load_state(path):
@@ -326,7 +338,7 @@ def queue_notifications(state, changed, expected, reachable, now, recovery_thres
 def record_round(state, config, observations, now, *, resumed, discord, watchdog):
     old_at = state.get("report", {}).get("health", {}).get("lastCompletedAt")
     interval = config["intervalSeconds"]
-    continuous = resumed and old_at is not None and 0 < now - old_at <= 2 * interval
+    continuous = resumed and old_at is not None and 0 < now - old_at <= longest_gap(config)
     if not continuous:
         for host in state["hosts"].values():
             host["pending"] = {}

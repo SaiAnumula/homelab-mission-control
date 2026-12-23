@@ -137,6 +137,14 @@ class ExternalMonitorTests(unittest.TestCase):
         self.step(dashboard=503)
         self.assertEqual(len(self.state["outbox"]), 1)
 
+    def test_slow_rounds_count_as_consecutive_but_long_gaps_do_not(self):
+        self.config.update(intervalSeconds=15, timeoutSeconds=15)
+        self.step(dashboard=503)
+        self.step(dashboard=503, seconds=3600)
+        self.assertEqual(self.state["outbox"], [])
+        self.step(dashboard=503, seconds=45)
+        self.assertEqual(len(self.state["outbox"]), 1)
+
     def test_removed_service_is_not_reported_as_recovered(self):
         self.step(dashboard=503)
         self.step(dashboard=503)
