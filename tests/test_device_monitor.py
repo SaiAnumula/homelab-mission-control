@@ -692,11 +692,15 @@ class ProblemHistoryTests(unittest.TestCase):
         with self.assertNoLogs(dashboard.LOGGER, "WARNING"):
             self.assertEqual(load({"devices": {"pc": spans}}), (83.3, 0))
             self.assertEqual(load({"devices": {"pc": spans}, "problems": {"pc": [record]}}), (83.3, 1))
+            self.assertEqual(load({"devices": {"pc": [*spans, [DAY, DAY + 30, True]]}})[0], 83.3)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
         def kept():
             return [json.loads(path.read_text()) for path in self.path.parent.glob("*.rejected-*")]
-        # One part refused, and both refused: each file is kept whole, once.
-        for saved, loaded in (({"devices": {"pc": spans}, "problems": None}, (83.3, 0)),
+        # One part the clock would cut, one refused, and both refused: each file is kept whole, once.
+        late = {**record, "seen": DAY + 7200, "gone": DAY + 7210, "end": DAY + 7210}
+        for saved, loaded in (({"devices": {"pc": [*spans, [DAY + 3600, DAY + 7200, True]]}, "problems": {"pc": [record]}}, (83.3, 1)),
+                              ({"devices": {"pc": spans}, "problems": {"pc": [late]}}, (83.3, 1)),
+                              ({"devices": {"pc": spans}, "problems": None}, (83.3, 0)),
                               ({"devices": None, "problems": None}, (None, 0))):
             with self.subTest(saved=str(saved)[:80]), self.assertLogs(dashboard.LOGGER, "WARNING") as logs:
                 self.assertEqual(load(saved), loaded)

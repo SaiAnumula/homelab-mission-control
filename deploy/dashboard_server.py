@@ -538,6 +538,12 @@ def parse_problem_history(data, now):
             for device_id, records in devices.items()}
 
 
+def saved_after(devices, problems, at):
+    """Whether a valid saved history, uptime or problems, has any time after ``at``."""
+    return (any(spans and spans[-1][1] > at for spans in devices.values())
+            or any(problem_last(record) > at for records in problems.values() for record in records))
+
+
 def reject_constant(_value):
     raise ValueError("Invalid telemetry: non-finite JSON number")
 
@@ -780,6 +786,9 @@ class DeviceMonitor:
 
         # Parsed apart, so damage to one history does not cost the other.
         history, problems = parse_part(parse_uptime_history), parse_part(parse_problem_history)
+        if not refused and saved_after(data["devices"], problems, now + UPTIME_GAP_SECONDS):
+            # Loading cuts or moves these times, so the next save would lose them if only the clock is wrong.
+            refused.append("it has times after the current clock")
         if refused:
             LOGGER.warning("Cannot use all of the history at %s (%s); %s; continuing with what is valid",
                            self._history_path, "; ".join(refused), self._set_history_aside())
