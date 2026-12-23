@@ -289,6 +289,14 @@ test('active host outage and partial service degradation distinguish open incide
   assert.equal(summary.resolvedIncidents.length, 1)
   assert.equal(summary.resolvedIncidents[0].transitions[1].label, 'Monitoring removed')
   assert.match(summary.resolvedIncidents[0].transitions[1].detail, /Removed: legacy/)
+
+  // The outage host answers again before the monitor closes its incident.
+  Object.assign(report.hosts['backup-node'], { status: 'up', reachable: true, checks: { agent: 200, sync: 200 } })
+  const recovering = summarizeMonitor({ status: 'ready', report, error: '', loading: false }, [], NOW)
+  assert.equal(recovering.headline, '1 host recovering')
+  assert.equal(recovering.tone, 'warn')
+  assert.equal(recovering.openIncidents[0].kindLabel, 'Host recovering')
+  assert.equal(recovering.openIncidents[0].tone, 'warn')
 })
 
 test('stale snapshot warns clearly while displaying last known data and notification queue health', () => {

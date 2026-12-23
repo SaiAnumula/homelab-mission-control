@@ -13,6 +13,18 @@ export function deviceProblems(device) {
     services: (device.services ?? []).filter(item => item.state !== 'active'),
   }
 }
+/**
+ * The disk reading shown beside the storage heading, labelled with the mount it was measured on.
+ * The agent reports the fullest partition of the primary drive, which is not always `/`.
+ */
+export function primaryDisk(device) {
+  const drives = device.drives ?? []
+  const drive = drives.find(item => item.primary) ?? drives[0]
+  return {
+    usage: device.usage?.disk ?? drive?.usage,
+    label: drive?.mount === '/' ? 'Root' : drive?.mount || 'Disk',
+  }
+}
 export function deviceStatus(device, stale = false, now = Date.now()) {
   const checked = Date.parse(device.checkedAt)
   const collected = device.collectedAt ? Date.parse(device.collectedAt) : checked
