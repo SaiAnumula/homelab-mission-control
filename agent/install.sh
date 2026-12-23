@@ -63,7 +63,8 @@ The old file is saved as:
   $backup
 Settings you added to it no longer apply. To restore them, run
   systemctl --user edit $unit
-and add those lines under [Service]. That drop-in survives updates. Then run
+and add those lines under [Service]. That drop-in survives updates. If you
+changed ExecStart, put an empty ExecStart= line before yours. Then run
   systemctl --user restart $unit
 EOF
 fi
