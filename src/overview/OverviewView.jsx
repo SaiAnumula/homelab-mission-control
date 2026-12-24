@@ -3,6 +3,7 @@ import { Activity, CircleAlert, Clock3, Server } from 'lucide-react'
 import { DeviceMetrics } from './DeviceMetrics.jsx'
 import { Inventory } from './Inventory.jsx'
 import { Availability, Timestamp } from '../Availability.jsx'
+import { deviceEntry } from '../live.js'
 import { deviceStatus } from '../polling.js'
 import { deviceNotice, formatUptime, icons, showLabel } from '../device.js'
 import { cardId } from '../incidents.js'
@@ -54,7 +55,7 @@ export function OverviewView({ data, loading, error, live, history, reveal }) {
     {error && <div className="error" role="alert"><CircleAlert size={18}/>{error}</div>}
     {loading && !count ? <div className="loading" role="status"><Activity/> Establishing telemetry link…</div> : <section className="device-grid" aria-busy={loading} aria-label="Devices">
       {!error && !count && <div className="loading">No devices configured. Add a device to your local configuration.</div>}
-      {data.devices.map((device, i) => <DeviceCard device={device} status={statuses[i]} live={live[device.id]} history={history[device.id]} key={device.id}/>)}
+      {data.devices.map((device, i) => <DeviceCard device={device} status={statuses[i]} live={deviceEntry(live, device.id)} history={deviceEntry(history, device.id)} key={device.id}/>)}
     </section>}
   </>
 }

@@ -16,6 +16,19 @@ export function serializeHistory(history) {
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
+/**
+ * Read a device entry only when `id` is an own key so prototype properties
+ * such as `toString` or `constructor` never leak as device data.
+ *
+ * @template T
+ * @param {Record<string, T> | null | undefined} map
+ * @param {string} id
+ * @returns {T | undefined}
+ */
+export function deviceEntry(map, id) {
+  return map && Object.hasOwn(map, id) ? map[id] : undefined
+}
+
 /** @param {string | null | undefined} stored */
 export function restoreHistory(stored, now = Date.now()) {
   let payload
@@ -32,7 +45,7 @@ export function restoreHistory(stored, now = Date.now()) {
   for (const [id, entry] of Object.entries(payload.devices)) {
     if (!isRecord(entry)) continue
     const { at, collectedAt, times, cores } = entry
-    if (!Number.isFinite(at) || at > now || (collectedAt !== null && typeof collectedAt !== 'string')) continue
+    if (!Number.isFinite(at) || (collectedAt !== null && typeof collectedAt !== 'string')) continue
     if (!Array.isArray(times) || !times.every((time, index) =>
       Number.isFinite(time) && time <= at && (index === 0 || time >= times[index - 1]))) continue
     const aligned = values => Array.isArray(values) && values.length === times.length
@@ -40,8 +53,19 @@ export function restoreHistory(stored, now = Date.now()) {
     if (!SERIES.every(key => aligned(entry[key])) || !Array.isArray(cores) || !cores.every(aligned)) continue
     const start = times.findIndex(time => time >= cutoff)
     if (start < 0) continue
-    const series = Object.fromEntries(SERIES.map(key => [key, entry[key].slice(start)]))
-    devices.push([id, { at, collectedAt, times: times.slice(start), ...series, cores: cores.map(core => core.slice(start)) }])
+    const endIndex = times.findIndex(time => time > now)
+    const end = endIndex < 0 ? times.length : endIndex
+    if (end <= start) continue
+    const clipped = end < times.length
+    const clippedTimes = times.slice(start, end)
+    const series = Object.fromEntries(SERIES.map(key => [key, entry[key].slice(start, end)]))
+    devices.push([id, {
+      at: clipped ? clippedTimes[clippedTimes.length - 1] : Math.min(at, now),
+      collectedAt: clipped ? null : collectedAt,
+      times: clippedTimes,
+      ...series,
+      cores: cores.map(core => core.slice(start, end)),
+    }])
   }
   return Object.fromEntries(devices)
 }
@@ -61,7 +85,8 @@ export function validateLiveResponse(data) {
  * A reading already appended (same collectedAt, served again from a cache) is
  * skipped. A round without data, or a pause longer than `gapMs` such as a
  * hidden tab, appends a null so the graph breaks instead of joining unrelated
- * readings. `times` holds when each point was appended, for time axes.
+ * readings. `times` holds monotonic sample timestamps for time axes, shifted
+ * onto the current clock if the wall clock steps backward.
  * Devices no longer configured are dropped.
  *
  * @param {Record<string, any>} history
@@ -69,23 +94,25 @@ export function validateLiveResponse(data) {
  * @param {{ limit?: number, now?: number, gapMs?: number, restored?: Record<string, any> }} [options]
  */
 export function appendHistory(history, devices, { limit = HISTORY_LENGTH, now = Date.now(), gapMs = 3 * LIVE_INTERVAL_MS, restored } = {}) {
-  /** @type {Record<string, any>} */
-  const next = {}
+  /** @type {Array<[string, any]>} */
+  const next = []
   const push = (values, value) => [...(values || []), value].slice(-limit)
   for (const [id, live] of Object.entries(devices)) {
-    const previous = Object.hasOwn(history, id) ? history[id] : undefined
-    if (live && previous && live.collectedAt && live.collectedAt === previous.collectedAt) {
-      next[id] = previous
+    const stored = deviceEntry(history, id)
+    if (live && stored && live.collectedAt && live.collectedAt === stored.collectedAt) {
+      next.push([id, stored])
       continue
     }
+    const shift = stored ? Math.min(0, now - stored.at) : 0
+    const previous = shift ? { ...stored, at: now, times: stored.times.map(time => time + shift) } : stored
     if (!live) {
       if (!previous) continue
       const gap = previous.cpu.at(-1) === null ? previous : Object.fromEntries(Object.entries(previous)
         .map(([key, values]) => [key, key === 'cores' ? values.map(core => push(core, null)) : key === 'times' ? push(values, now) : Array.isArray(values) ? push(values, null) : values]))
-      next[id] = { ...gap, at: now }
+      next.push([id, { ...gap, at: now }])
       continue
     }
-    const paused = previous && (previous === restored?.[id] || now - previous.at > gapMs) && previous.cpu.at(-1) !== null
+    const paused = previous && (stored === deviceEntry(restored, id) || now - previous.at > gapMs) && previous.cpu.at(-1) !== null
     const sameCores = previous?.cores?.length === live.cores.length
     /** @type {Record<string, any>} */
     const entry = { at: now, collectedAt: live.collectedAt ?? null, times: push(paused ? push(previous.times, previous.at) : previous?.times, now) }
@@ -98,9 +125,9 @@ export function appendHistory(history, devices, { limit = HISTORY_LENGTH, now = 
       const values = sameCores ? previous.cores[index] : []
       return push(paused && sameCores ? push(values, null) : values, value)
     })
-    next[id] = entry
+    next.push([id, entry])
   }
-  return next
+  return Object.fromEntries(next)
 }
 
 export function formatRate(bytesPerSec) {
