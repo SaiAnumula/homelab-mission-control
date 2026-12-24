@@ -7,13 +7,14 @@
     "dev": "concurrently \"npm run server\" \"vite --host 0.0.0.0\"",
     "server": "MISSION_CONTROL_DEVICES=devices.json MISSION_CONTROL_DIST=dist python3 deploy/dashboard_server.py",
     "build": "vite build",
+    "build:demo": "vite build --mode demo --base /homelab-mission-control/ && python3 deploy/demo_snapshot.py devices.example.json dist/demo.json",
     "test": "python3 -m unittest discover -s tests && npm run test:node",
     "start": "npm run build && npm run server",
     "preview": "vite preview --host 0.0.0.0",
     "test:node": "node --test node-tests/*.test.js",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
-    "check": "npm run lint && npm run typecheck && npm run test:node && python3 -W error -m compileall -q agent deploy tests && python3 -W error -m unittest discover -s tests && npm run build"
+    "check": "npm run lint && npm run typecheck && npm run test:node && python3 -W error -m compileall -q agent deploy tests && python3 -W error -m unittest discover -s tests && npm run build:demo && npm run build"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^6.1.1",
