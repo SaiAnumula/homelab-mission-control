@@ -490,16 +490,24 @@ def root_filesystem_drive():
     }
 
 
+def root_filesystem_fallback():
+    """Return the root filesystem as a drive, unless `/` is read-only."""
+    # A read-only image root, as on ostree systems, is full by design.
+    if os.statvfs("/").f_flag & os.ST_RDONLY:
+        return []
+    return [root_filesystem_drive()]
+
+
 def storage_details():
     """Return physical disks, with the root filesystem's disk listed first.
 
     A host without lsblk or physical disks (a container, for example) reports
-    its root filesystem instead, and one whose root matches no listed disk (ZFS,
-    LXC) reports both. A failed lsblk reports no drives, so a brief failure does
-    not swap the drive list.
+    its writable root filesystem instead, and one whose root matches no listed
+    disk (ZFS, LXC) reports both unless `/` is read-only. A failed lsblk
+    reports no drives, so a brief failure does not swap the drive list.
     """
     if not shutil.which("lsblk"):
-        return [root_filesystem_drive()]
+        return root_filesystem_fallback()
     devices = block_devices()
     if devices is None:
         return []
@@ -521,7 +529,7 @@ def storage_details():
             "primary": "/" in mountpoints, "mountpoints": mountpoints,
         })
     if not candidate_drives:
-        return [root_filesystem_drive()]
+        return root_filesystem_fallback()
     health = collect_drive_health(candidate_drives)
     for candidate in candidate_drives:
         measured = []
@@ -543,10 +551,8 @@ def storage_details():
                 shown = entry
         candidate["mount"], candidate["used_bytes"], candidate["usage"], candidate["usage_status"] = shown
         candidate["health"] = health.get(candidate["device"], "unavailable")
-    # A read-only image root, as on ostree systems, is full by design.
-    if (not any(drive["primary"] for drive in candidate_drives)
-            and not os.statvfs("/").f_flag & os.ST_RDONLY):
-        candidate_drives.append(root_filesystem_drive())
+    if not any(drive["primary"] for drive in candidate_drives):
+        candidate_drives.extend(root_filesystem_fallback())
     return sorted(candidate_drives, key=lambda drive: (not drive["primary"], drive["name"]))
 
 

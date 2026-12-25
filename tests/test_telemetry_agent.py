@@ -225,6 +225,21 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual([(drive["device"], drive["usage_status"])
                                   for drive in telemetry_agent.storage_details()], expected)
 
+    @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 97, 3))
+    def test_early_root_fallbacks_skip_a_read_only_root(self, _usage):
+        hosts = ((None, None), ("/usr/bin/lsblk", []),
+                 ("/usr/bin/lsblk", [{"name": "/dev/loop0", "type": "loop"}, {"name": "/dev/zram0", "type": "disk"}]))
+        for which, devices in hosts:
+            for flags, expected in ((0, [("/", "critical")]), (os.ST_RDONLY, [])):
+                with self.subTest(which=which, devices=devices, flags=flags), \
+                        patch.object(telemetry_agent.shutil, "which", return_value=which), \
+                        patch.object(telemetry_agent.subprocess, "run",
+                                     return_value=Completed(json.dumps({"blockdevices": devices or []}), 0)), \
+                        patch.object(telemetry_agent.os, "statvfs", return_value=Mock(f_flag=flags)):
+                    telemetry_agent._LSBLK_CACHE = None
+                    self.assertEqual([(drive["device"], drive["usage_status"])
+                                      for drive in telemetry_agent.storage_details()], expected)
+
     @patch.object(telemetry_agent, "drive_health", return_value="healthy")
     @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 10, 90))
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
