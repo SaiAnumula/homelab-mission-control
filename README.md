@@ -7,7 +7,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 ## Features
 
 - A device grid that fills the screen width
-- Meters for CPU, GPU, VRAM, memory, root disk, and temperature
+- Meters for CPU, GPU, VRAM, memory, root disk, and CPU temperature, which stays unavailable when Linux exposes no CPU sensor
 - Hardware details for CPU, GPU, VRAM, memory, storage, operating system, and uptime
 - Network receive and transmit rates, and disk read and write throughput
 - Live view refreshed every second: per-core CPU load, CPU, memory and network history graphs, load average, and the busiest processes
@@ -15,7 +15,7 @@ It is meant for a trusted LAN or a private overlay network such as Tailscale. It
 - Disk pressure thresholds: a mount at 80% used warns, 90% is critical, and both mark the device DEGRADED
 - Reading colours: CPU, GPU, memory and per-core values turn orange at 80% and red at 95%, temperatures at 75 °C and 90 °C (both inclusive, set in `src/severity.js`). They are display cues, not hardware limits, and don't change device status. Network rates stay uncoloured, missing readings stay neutral, and disks keep the pressure status above
 - Btrfs device error counters (`corruption_errs` and friends) collected without root when the `btrfs` binary is available
-- AMD GPU usage and VRAM from Linux sysfs, and NVIDIA GPU usage and VRAM from `nvidia-smi`
+- AMD GPU usage and VRAM from Linux sysfs, and NVIDIA GPU usage and VRAM from `nvidia-smi`. A machine with both shows the NVIDIA card
 - Docker container state, uptime, and health status, with `NO CHECK` marking containers whose image defines no healthcheck
 - systemd service monitoring for the units you list, such as game servers
 - UP, DOWN, DEGRADED, and STALE status per device, with last-checked times
@@ -313,7 +313,7 @@ A running container whose image defines no Docker `HEALTHCHECK` — Plex and Imm
 
 ## Systemd service monitoring
 
-The agent checks the units listed in `MISSION_CONTROL_SERVICES` and skips any that aren't installed. The default is `palworld.service`. To monitor other units, list them in the agent unit, separated by commas:
+The agent checks the units listed in `MISSION_CONTROL_SERVICES` and skips any that aren't installed. The default is `palworld.service`, which the agent checks only on machines running systemd. A unit you list yourself shows as unknown and marks the device DEGRADED if the agent can't check it. To monitor other units, list them in the agent unit, separated by commas:
 
 ```ini
 Environment=MISSION_CONTROL_SERVICES=palworld.service,minecraft.service
@@ -330,7 +330,7 @@ Mission Control only reads service state. It never starts, stops, or restarts a 
 
 ## Storage and drive health
 
-The main storage meter shows the physical disk that holds `/`. Click the storage row on a card to list the device's other physical drives. The list skips virtual devices such as loop and zram disks. It shows unmounted physical disks with usage marked unavailable.
+The main storage meter shows the physical disk that holds `/`. Click the storage row on a card to list the device's other physical drives. The list skips virtual devices such as loop and zram disks. It shows unmounted physical disks with usage marked unavailable. If no listed disk is mounted at `/`, as with a ZFS root or in an LXC container, the meter shows a separate `Root filesystem` entry with the usage of `/`. A read-only `/` gets no entry, because an image-based system fills it by design.
 
 Drive sizes use decimal units, so a 2 TB drive shows as 2 TB. Memory capacity is rounded to a common installed-RAM size, while the usage meter uses the usable memory that Linux reports.
 

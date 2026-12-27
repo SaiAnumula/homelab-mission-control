@@ -188,7 +188,7 @@ class StorageTests(unittest.TestCase):
     @patch.object(telemetry_agent.subprocess, "run")
     def test_failed_lsblk_reports_no_drives_and_is_retried(self, run, _which, _usage, _health):
         for failure in (subprocess.TimeoutExpired(["lsblk"], 4), OSError("gone"), Completed("not json", 1),
-                        Completed("[]", 0)):
+                        Completed("[]", 0), Completed('{"blockdevices": []}', 1)):
             with self.subTest(failure=failure):
                 run.side_effect = failure if isinstance(failure, Exception) else None
                 run.return_value = failure
@@ -198,6 +198,60 @@ class StorageTests(unittest.TestCase):
             {"name": "/dev/sda", "type": "disk", "size": 128_000_000_000, "mountpoints": ["/"]},
         ]}), 0)
         self.assertEqual([drive["name"] for drive in telemetry_agent.storage_details()], ["sda"])
+
+    @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 40, 60))
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_host_without_physical_disks_reports_its_root_filesystem(self, run, _which, _usage):
+        for devices in ([], [{"name": "/dev/loop0", "type": "loop"}, {"name": "/dev/zram0", "type": "disk"}]):
+            with self.subTest(devices=devices):
+                telemetry_agent._LSBLK_CACHE = None
+                run.return_value = Completed(json.dumps({"blockdevices": devices}), 0)
+                drive, = telemetry_agent.storage_details()
+                self.assertEqual((drive["mount"], drive["usage"], drive["primary"]), ("/", 40, True))
+
+    @patch.object(telemetry_agent, "drive_health", return_value="healthy")
+    @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 97, 3))
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    @patch.object(telemetry_agent.subprocess, "run")
+    def test_writable_root_outside_the_listed_disks_is_reported(self, run, _which, _usage, _health):
+        run.return_value = Completed(json.dumps({"blockdevices": [
+            {"name": "/dev/sda", "type": "disk", "size": 1000, "mountpoints": [None]},
+        ]}), 0)
+        for flags, expected in ((0, [("/", "critical"), ("/dev/sda", None)]),
+                                (os.ST_RDONLY, [("/dev/sda", None)])):
+            with self.subTest(flags=flags), \
+                    patch.object(telemetry_agent.os, "statvfs", return_value=Mock(f_flag=flags)):
+                self.assertEqual([(drive["device"], drive["usage_status"])
+                                  for drive in telemetry_agent.storage_details()], expected)
+
+    @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 97, 3))
+    def test_early_root_fallbacks_skip_a_read_only_root(self, _usage):
+        hosts = ((None, None), ("/usr/bin/lsblk", []),
+                 ("/usr/bin/lsblk", [{"name": "/dev/loop0", "type": "loop"}, {"name": "/dev/zram0", "type": "disk"}]))
+        for which, devices in hosts:
+            for flags, expected in ((0, [("/", "critical")]), (os.ST_RDONLY, [])):
+                with self.subTest(which=which, devices=devices, flags=flags), \
+                        patch.object(telemetry_agent.shutil, "which", return_value=which), \
+                        patch.object(telemetry_agent.subprocess, "run",
+                                     return_value=Completed(json.dumps({"blockdevices": devices or []}), 0)), \
+                        patch.object(telemetry_agent.os, "statvfs", return_value=Mock(f_flag=flags)):
+                    telemetry_agent._LSBLK_CACHE = None
+                    self.assertEqual([(drive["device"], drive["usage_status"])
+                                      for drive in telemetry_agent.storage_details()], expected)
+
+    @patch.object(telemetry_agent, "drive_health", return_value="healthy")
+    @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100, 10, 90))
+    @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lsblk")
+    def test_invalid_utf8_in_command_output_keeps_the_drive(self, _which, _usage, _health):
+        raw = (b'{"blockdevices": [{"name": "/dev/sda", "type": "disk", "size": 1000, '
+               b'"model": "Disk\xff", "mountpoints": ["/"]}]}')
+
+        def run(_command, **kwargs):
+            return Completed(raw.decode("utf-8", kwargs.get("errors") or "strict"), 0)
+
+        with patch.object(telemetry_agent.subprocess, "run", side_effect=run):
+            self.assertEqual([drive["model"] for drive in telemetry_agent.storage_details()], ["Disk\ufffd"])
 
     @patch.object(telemetry_agent.shutil, "disk_usage", return_value=Usage(100_000_000_000, 90_000_000_000, 10_000_000_000))
     @patch.object(telemetry_agent.shutil, "which", return_value=None)
@@ -750,33 +804,53 @@ class ThermalAndGpuTests(unittest.TestCase):
         # Sensors are discovered once; later rounds only reread the same files.
         self.assertEqual(mock_glob.call_count, 2)
 
-    def test_system_temperature_prefers_cpu_zones_then_falls_back_to_hwmon(self):
-        def zone(z_type, reading):
-            files = {"type": Mock(**{"exists.return_value": True, "read_text.return_value": z_type}),
-                     "temp": Mock(**{"read_text.return_value": reading})}
-            return Mock(**{"__truediv__": Mock(side_effect=files.__getitem__), "__lt__": Mock(return_value=False)})
-        hwmon = Mock(**{"read_text.return_value": "61000"})
-        for zones, expected in (([zone("acpitz", "30000"), zone("x86_pkg_temp", "52000")], 52),
-                                ([zone("acpitz", "30000"), zone("x86_pkg_temp", "bad")], 30),
-                                ([zone("acpitz", "bad")], 61)):
-            with self.subTest(expected=expected):
+    def test_system_temperature_uses_only_cpu_sensors(self):
+        nvme, cpu = ("nvme", {"temp1_input": "71000"}), ("k10temp", {"temp10_input": "39000", "temp1_input": "45000"})
+        acpi, package = ("acpitz", "30000"), ("x86_pkg_temp", "52000")
+        for zones, chips, expected in (([acpi, package], [nvme, cpu], 52),
+                                       ([acpi, ("x86_pkg_temp", "bad")], [nvme, cpu], 45),
+                                       ([acpi], [nvme], None)):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as folder:
                 telemetry_agent.temperature_sensors.cache_clear()
-                with patch.object(telemetry_agent.Path, "glob", side_effect=[zones, [hwmon]]):
+                zone_paths, inputs = [], []
+                for index, (z_type, reading) in enumerate(zones):
+                    zone = Path(folder, f"thermal_zone{index}")
+                    zone.mkdir()
+                    (zone / "type").write_text(z_type)
+                    (zone / "temp").write_text(reading)
+                    zone_paths.append(zone)
+                for index, (name, readings) in enumerate(chips):
+                    chip = Path(folder, f"hwmon{index}")
+                    chip.mkdir()
+                    (chip / "name").write_text(name)
+                    for file, reading in readings.items():
+                        (chip / file).write_text(reading)
+                        inputs.append(chip / file)
+                with patch.object(telemetry_agent.Path, "glob", side_effect=[zone_paths, inputs]):
                     self.assertEqual(telemetry_agent.system_temperature(), expected)
+
+    def test_invalid_utf8_in_a_sensor_file_reads_as_unknown(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sensor = Path(folder, "temp")
+            sensor.write_bytes(b"\xff\n")
+            with patch.object(telemetry_agent, "temperature_sensors", return_value=(sensor,)):
+                self.assertIsNone(telemetry_agent.system_temperature())
+            self.assertEqual(telemetry_agent.read(sensor), "\ufffd")
 
     @patch.object(telemetry_agent, "nvidia_smi", return_value={})
     @patch.object(telemetry_agent, "gpu_metrics", return_value=(None, None, None))
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/lspci")
     @patch.object(telemetry_agent.subprocess, "run")
     def test_lspci_gpu_name_is_read_once_and_failures_are_retried(self, run, _which, _metrics, _nvidia):
-        run.side_effect = subprocess.TimeoutExpired(["lspci"], 3)
-        self.assertEqual(telemetry_agent.gpu_details()[0], "Integrated / unavailable")
-        run.side_effect = None
+        for failure in ({"side_effect": subprocess.TimeoutExpired(["lspci"], 3)},
+                        {"side_effect": None, "return_value": Completed("", 1)}):
+            run.configure_mock(**failure)
+            self.assertEqual(telemetry_agent.gpu_details()[0], "Integrated / unavailable")
         run.return_value = Completed("03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] "
                                      "Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] [1002:7550]\n", 0)
         for _ in range(2):
             self.assertEqual(telemetry_agent.gpu_details()[0], "Radeon RX 9070/9070 XT/9070 GRE")
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 3)
 
     @patch.object(telemetry_agent.shutil, "which", return_value=None)
     @patch.object(telemetry_agent.Path, "glob")
@@ -816,9 +890,25 @@ class ThermalAndGpuTests(unittest.TestCase):
         run.side_effect = subprocess.TimeoutExpired("nvidia-smi", 3)
         self.assertEqual(telemetry_agent.nvidia_smi(), {})
 
+    def test_unknown_vram_use_leaves_the_rest_of_the_telemetry_intact(self):
+        sample = {"at": 0.0, "cpu": {}, "processes": {}, "net": (0, 0), "disk": (0, 0)}
+        for used, percent, label in ((None, None, "24 GB"), (0, 0, "0.0 / 24 GB"), (6 * 2**30, 25, "6.0 / 24 GB")):
+            with self.subTest(used=used), \
+                    patch.object(telemetry_agent, "gpu_details", return_value=("GPU", 5, used, 24 * 2**30)), \
+                    patch.object(telemetry_agent, "gpu_metrics", return_value=(5, used, 24 * 2**30)), \
+                    patch.object(telemetry_agent, "storage_details", return_value=[]), \
+                    patch.object(telemetry_agent, "docker_installed", return_value=False), \
+                    patch.object(telemetry_agent, "monitored_services", return_value=[]), \
+                    patch.object(telemetry_agent, "btrfs_device_stats", return_value=None), \
+                    patch.object(telemetry_agent, "cpu_usage", return_value=0), \
+                    patch.object(telemetry_agent, "system_temperature", return_value=None):
+                stats = telemetry_agent.stats()
+                self.assertEqual((stats["usage"]["gpu_vram"], stats["specs"]["vram"]), (percent, label))
+                self.assertEqual(telemetry_agent.live_payload(sample, {**sample, "at": 1.0})["gpu_vram"], percent)
+
     @patch.object(telemetry_agent.shutil, "which", return_value="/usr/bin/nvidia-smi")
     @patch.object(telemetry_agent.subprocess, "run")
-    def test_gpu_metrics_skips_nvidia_smi_when_sysfs_answers(self, run, _which):
+    def test_gpu_metrics_prefers_the_nvidia_card_over_sysfs(self, run, _which):
         from unittest.mock import MagicMock
         busy = MagicMock()
         busy.read_text.return_value = "42"
@@ -827,9 +917,13 @@ class ThermalAndGpuTests(unittest.TestCase):
         files["mem_info_vram_used"].read_text.return_value = "1024"
         files["mem_info_vram_total"].read_text.return_value = "4096"
         card.__truediv__.side_effect = files.__getitem__
-        with patch.object(telemetry_agent.Path, "glob", side_effect=[[busy], [card]]):
-            self.assertEqual(telemetry_agent.gpu_metrics(), (42, 1024, 4096))
-        run.assert_not_called()
+        for result, expected in ((Completed("RTX, 98, 2, 8\n", 0), (98, 2 * 2**20, 8 * 2**20)),
+                                 (Completed("RTX, [N/A], 2, 8\n", 0), (None, 2 * 2**20, 8 * 2**20)),
+                                 (Completed("", 9), (42, 1024, 4096))):
+            with self.subTest(result=result), \
+                    patch.object(telemetry_agent.Path, "glob", side_effect=[[busy], [card]]):
+                run.return_value = result
+                self.assertEqual(telemetry_agent.gpu_metrics(), expected)
 
 
 class ContainerAndIoTests(unittest.TestCase):

@@ -110,7 +110,7 @@ AGENT_HASH = code_hash()
 
 def read(path, default=""):
     try:
-        return Path(path).read_text().strip()
+        return Path(path).read_text(errors="replace").strip()
     except (OSError, PermissionError):
         return default
 
@@ -214,7 +214,7 @@ def nvidia_smi():
         result = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total",
              "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=3,
+            capture_output=True, text=True, errors="replace", timeout=3,
         )
     except (OSError, subprocess.TimeoutExpired):
         return {}
@@ -244,13 +244,18 @@ def nvidia_smi():
 def gpu_metrics(nvidia=None):
     """Return (load_percent, vram_used_bytes, vram_total_bytes), each possibly None.
 
-    Linux sysfs (AMD) comes first. nvidia-smi fills what sysfs lacks and runs
-    at most once: pass an earlier nvidia_smi() result to reuse it.
+    If nvidia-smi reads a GPU, all three values are its own, to match the name
+    gpu_details() reports. Otherwise they come from Linux sysfs (AMD). Pass an
+    earlier nvidia_smi() result to reuse it.
     """
+    if nvidia is None:
+        nvidia = nvidia_smi()
+    if nvidia:
+        return nvidia["load"], nvidia["vram_used"], nvidia["vram_total"]
     load = None
     for metric in Path("/sys/class/drm").glob("card[0-9]*/device/gpu_busy_percent"):
         try:
-            load = round(float(metric.read_text().strip()))
+            load = round(float(metric.read_text(errors="replace").strip()))
             break
         except OSError as error:
             if getattr(error, "errno", None) == errno.EBUSY:
@@ -264,21 +269,27 @@ def gpu_metrics(nvidia=None):
         total_p = card / "mem_info_vram_total"
         if used_p.exists() and total_p.exists():
             try:
-                card_used = int(used_p.read_text().strip())
-                card_total = int(total_p.read_text().strip())
+                card_used = int(used_p.read_text(errors="replace").strip())
+                card_total = int(total_p.read_text(errors="replace").strip())
             except (OSError, ValueError):
                 continue
             if card_total > 0:
                 used, total = card_used, card_total
                 break
-    if load is None or total is None:
-        if nvidia is None:
-            nvidia = nvidia_smi()
-        if load is None:
-            load = nvidia.get("load")
-        if total is None:
-            used, total = nvidia.get("vram_used"), nvidia.get("vram_total")
     return load, used, total
+
+
+def vram_percent(used, total):
+    """Return VRAM use as a whole percentage, or None when either reading is missing."""
+    return round(100 * used / total) if used is not None and total else None
+
+
+def vram_capacity_label(used, total):
+    """Return "used / total GB", only the total when use is unknown, or None without a total."""
+    if not total:
+        return None
+    total_label = f"{total / 1073741824:.0f} GB"
+    return total_label if used is None else f"{used / 1073741824:.1f} / {total_label}"
 
 
 @cache
@@ -291,10 +302,12 @@ def pci_gpu_name():
     """
     if not shutil.which("lspci"):
         return None
-    result = subprocess.run(["lspci", "-nn"], capture_output=True, text=True, timeout=3)
+    result = subprocess.run(["lspci", "-nn"], capture_output=True, text=True, errors="replace", timeout=3)
     for line in result.stdout.splitlines():
         if "VGA compatible controller" in line or "3D controller" in line:
             return clean_gpu_name(line)
+    if result.returncode:
+        raise OSError(f"lspci exited with status {result.returncode}")
     return None
 
 
@@ -336,7 +349,7 @@ def drive_health(path):
     if os.environ.get("MISSION_CONTROL_SMARTCTL_SUDO", "").lower() in ("1", "true", "yes"):
         command = ["sudo", "-n", *command]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=4)
+        result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=4)
         payload = json.loads(result.stdout or "{}")
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(f"SMART health check timed out for {path}") from error
@@ -441,7 +454,7 @@ def _is_boot_mount(mount):
 def block_devices():
     """Return lsblk's device tree, reused for ``LSBLK_INTERVAL_SECONDS``.
 
-    A failed lsblk returns [] and is not cached, so the next round retries.
+    A failed lsblk returns None and is not cached, so the next round retries.
     Usage and SMART health are read fresh by the caller on their own schedules.
     """
     global _LSBLK_CACHE
@@ -452,31 +465,54 @@ def block_devices():
         result = subprocess.run(
             ["lsblk", "--json", "--bytes", "--paths", "--output",
              "NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL,TRAN"],
-            capture_output=True, text=True, timeout=4,
+            capture_output=True, text=True, errors="replace", timeout=4,
         )
         payload = json.loads(result.stdout)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return None
+    devices = payload.get("blockdevices") if isinstance(payload, dict) else None
+    if not isinstance(devices, list) or (result.returncode and not devices):
+        return None
+    _LSBLK_CACHE = (now, devices)
+    return devices
+
+
+def root_filesystem_drive():
+    """Describe the root filesystem as a drive, for hosts whose disks lsblk cannot list."""
+    disk = shutil.disk_usage("/")
+    usage = disk_usage_percent(disk)
+    return {
+        "name": "Root filesystem", "device": "/", "model": "",
+        "capacity": decimal_capacity(disk.total), "size_bytes": disk.total,
+        "mount": "/", "used_bytes": disk.used,
+        "usage": usage, "usage_status": disk_usage_status(usage),
+        "health": "unavailable", "primary": True,
+    }
+
+
+def root_filesystem_fallback():
+    """Return the root filesystem as a drive, unless `/` is read-only."""
+    # A read-only image root, as on ostree systems, is full by design.
+    if os.statvfs("/").f_flag & os.ST_RDONLY:
         return []
-    if not isinstance(payload, dict):
-        return []
-    _LSBLK_CACHE = (now, payload.get("blockdevices", []))
-    return _LSBLK_CACHE[1]
+    return [root_filesystem_drive()]
 
 
 def storage_details():
-    """Return physical disks, with the root filesystem's disk listed first."""
+    """Return physical disks, with the root filesystem's disk listed first.
+
+    A host without lsblk or physical disks (a container, for example) reports
+    its writable root filesystem instead, and one whose root matches no listed
+    disk (ZFS, LXC) reports both unless `/` is read-only. A failed lsblk
+    reports no drives, so a brief failure does not swap the drive list.
+    """
     if not shutil.which("lsblk"):
-        disk = shutil.disk_usage("/")
-        usage = disk_usage_percent(disk)
-        return [{
-            "name": "Root filesystem", "device": "/", "model": "",
-            "capacity": decimal_capacity(disk.total), "size_bytes": disk.total,
-            "mount": "/", "used_bytes": disk.used,
-            "usage": usage, "usage_status": disk_usage_status(usage),
-            "health": "unavailable", "primary": True,
-        }]
+        return root_filesystem_fallback()
+    devices = block_devices()
+    if devices is None:
+        return []
     candidate_drives = []
-    for disk in block_devices():
+    for disk in devices:
         if disk.get("type") != "disk" or disk.get("name", "").startswith(("/dev/loop", "/dev/zram")):
             continue
         descendants = list(_walk_devices(disk.get("children", [])))
@@ -492,6 +528,8 @@ def storage_details():
             "mount": "/" if "/" in mountpoints else (mountpoints[0] if mountpoints else None),
             "primary": "/" in mountpoints, "mountpoints": mountpoints,
         })
+    if not candidate_drives:
+        return root_filesystem_fallback()
     health = collect_drive_health(candidate_drives)
     for candidate in candidate_drives:
         measured = []
@@ -513,6 +551,8 @@ def storage_details():
                 shown = entry
         candidate["mount"], candidate["used_bytes"], candidate["usage"], candidate["usage_status"] = shown
         candidate["health"] = health.get(candidate["device"], "unavailable")
+    if not any(drive["primary"] for drive in candidate_drives):
+        candidate_drives.extend(root_filesystem_fallback())
     return sorted(candidate_drives, key=lambda drive: (not drive["primary"], drive["name"]))
 
 
@@ -631,7 +671,7 @@ def _load_btrfs_state():
         return _BTRFS_STATE
     state = {}
     try:
-        raw = json.loads(_btrfs_state_path().read_text())
+        raw = json.loads(_btrfs_state_path().read_text(errors="replace"))
         if isinstance(raw, dict):
             state = raw
     except (OSError, json.JSONDecodeError, ValueError):
@@ -694,7 +734,7 @@ def _btrfs_journal_errors():
                     "-g", BTRFS_JOURNAL_PATTERN, "-n", str(BTRFS_JOURNAL_LIMIT),
                     "--output=json", "--output-fields=MESSAGE",
                 ],
-                capture_output=True, text=True, timeout=2,
+                capture_output=True, text=True, errors="replace", timeout=2,
             )
             if result.returncode == 0:
                 errors = parse_btrfs_journal(result.stdout)
@@ -814,7 +854,7 @@ def btrfs_device_stats():
         try:
             result = subprocess.run(
                 [binary, "device", "stats", mount],
-                capture_output=True, text=True, timeout=3,
+                capture_output=True, text=True, errors="replace", timeout=3,
             )
             if result.returncode:
                 return None
@@ -842,7 +882,7 @@ def _sysfs_degrees(path):
     """Read a sysfs temperature (millidegrees, or degrees on some drivers) as
     whole degrees Celsius, or None when unreadable or implausible."""
     try:
-        raw = path.read_text().strip()
+        raw = path.read_text(errors="replace").strip()
     except OSError:
         return None
     if not raw.lstrip("-").isdigit():
@@ -852,11 +892,15 @@ def _sysfs_degrees(path):
     return degrees if 0 <= degrees <= 135 else None
 
 
+CPU_HWMON_DRIVERS = frozenset({"coretemp", "k8temp", "k10temp", "zenpower", "via_cputemp"})
+
+
 @cache
 def temperature_sensors():
     """Return sysfs temperature files in the order they should be tried.
 
-    CPU-like thermal zones come first, then other zones, then hwmon inputs.
+    CPU-like thermal zones come first, then hwmon inputs from CPU drivers. Other
+    sensors, such as an SSD, Wi-Fi card or motherboard, are left out.
     Sensors are fixed once drivers load, so discovery runs once instead of
     globbing sysfs on every one-second live round.
     """
@@ -864,13 +908,22 @@ def temperature_sensors():
     for zone in sorted(Path("/sys/class/thermal").glob("thermal_zone*")):
         type_path = zone / "type"
         try:
-            z_type = type_path.read_text().strip().lower() if type_path.exists() else ""
+            z_type = type_path.read_text(errors="replace").strip().lower() if type_path.exists() else ""
         except OSError:
             continue
-        cpu_like = any(k in z_type for k in ("pkg", "core", "cpu", "k10", "soc"))
-        zones.append((not cpu_like, zone / "temp"))
-    zones.sort(key=lambda item: item[0])  # stable: keeps zone order within each group
-    return (*(path for _rank, path in zones), *Path("/sys/class/hwmon").glob("hwmon*/temp*_input"))
+        if any(k in z_type for k in ("pkg", "core", "cpu", "k10", "soc")):
+            zones.append(zone / "temp")
+    inputs = []
+    for path in Path("/sys/class/hwmon").glob("hwmon*/temp*_input"):
+        try:
+            driver = (path.parent / "name").read_text(errors="replace").strip()
+        except OSError:
+            continue
+        if driver in CPU_HWMON_DRIVERS:
+            inputs.append(path)
+    # temp1 is the package or control temperature; length first puts it ahead of temp10.
+    inputs.sort(key=lambda path: (path.parent.name, len(path.name), path.name))
+    return (*zones, *inputs)
 
 
 def system_temperature():
@@ -948,8 +1001,12 @@ def io_rates():
 
 def monitored_services():
     """Read service states concurrently; a failed check stays visibly unknown."""
-    names = list(dict.fromkeys(item.strip() for item in os.environ.get(
-        "MISSION_CONTROL_SERVICES", "palworld.service"
+    configured = os.environ.get("MISSION_CONTROL_SERVICES")
+    # Nobody asked for the default unit, so a machine without systemd is not a failed check.
+    if configured is None and not os.path.isdir("/run/systemd/system"):
+        return []
+    names = list(dict.fromkeys(item.strip() for item in (
+        "palworld.service" if configured is None else configured
     ).split(",") if item.strip()))
 
     def check(name):
@@ -958,7 +1015,7 @@ def monitored_services():
         try:
             result = subprocess.run(
                 ["systemctl", "show", "--property=LoadState,ActiveState,SubState,Description", "--", name],
-                capture_output=True, text=True, timeout=3,
+                capture_output=True, text=True, errors="replace", timeout=3,
             )
             if result.returncode:
                 return fallback
@@ -970,6 +1027,8 @@ def monitored_services():
             return {"id": name, "name": fields.get("Description") or fallback["name"],
                     "state": fields.get("ActiveState", "unknown"),
                     "detail": fields.get("SubState", "unknown")}
+        except FileNotFoundError:
+            return None if configured is None else fallback
         except (OSError, subprocess.TimeoutExpired):
             return fallback
 
@@ -1100,7 +1159,7 @@ def live_payload(previous, current):
         "memory_total": memory_total or None,
         "swap": round(100 * (swap_total - mem.get("SwapFree", 0)) / swap_total) if swap_total else None,
         "gpu": gpu_load,
-        "gpu_vram": round(100 * vram_used / vram_total) if vram_total else None,
+        "gpu_vram": vram_percent(vram_used, vram_total),
         "temperature": system_temperature(),
         "net_rx": rate("net", 0),
         "net_tx": rate("net", 1),
@@ -1158,8 +1217,6 @@ def stats():
     primary_drive = next((drive for drive in drives if drive["primary"]), drives[0] if drives else None)
     cpu_model, cores = cpu_details()
     gpu_model, gpu_load, vram_used, vram_total = gpu_details()
-    vram_label = f"{vram_used / 1073741824:.1f} / {vram_total / 1073741824:.0f} GB" if vram_total else None
-    vram_pct = round(100 * vram_used / vram_total) if vram_total else None
     net_rx, net_tx, disk_r, disk_w = io_rates()
     # A failing Docker collector must be visible, not read as zero containers.
     containers = []
@@ -1185,14 +1242,14 @@ def stats():
             "memory": installed_memory_label(total_memory),
             "disk": primary_drive["capacity"] if primary_drive else "Unavailable",
             "gpu": gpu_model,
-            "vram": vram_label,
+            "vram": vram_capacity_label(vram_used, vram_total),
         },
         "usage": {
             "cpu": cpu_usage(),
             "memory": memory_pct,
             "disk": primary_drive["usage"] if primary_drive else None,
             "gpu": gpu_load,
-            "gpu_vram": vram_pct,
+            "gpu_vram": vram_percent(vram_used, vram_total),
             "temperature": system_temperature(),
             "net_rx_rate": net_rx,
             "net_tx_rate": net_tx,
