@@ -6,7 +6,7 @@ import unittest
 from urllib.error import HTTPError, URLError
 from unittest.mock import Mock, patch
 
-from deploy import dashboard_server
+from deploy import dashboard_server, demo_snapshot
 
 
 class DemoDeviceTests(unittest.TestCase):
@@ -304,3 +304,34 @@ class ServerClassTests(unittest.TestCase):
         for host in ("0.0.0.0", "127.0.0.1", "100.64.0.1", "localhost", "node.example.ts.net"):
             with self.subTest(host=host):
                 self.assertIs(dashboard_server.server_class(host), dashboard_server.ThreadingHTTPServer)
+
+
+class DemoSnapshotTests(unittest.TestCase):
+    def test_snapshot_includes_valid_devices_live_frames_and_monitor(self):
+        devices = [
+            {"id": "pc", "name": "Workstation", "type": "pc", "endpoint": "demo", "accent": "green"},
+            {"id": "srv", "name": "Home Server", "type": "server", "endpoint": "demo", "accent": "cyan"},
+            {"id": "edge", "name": "Game Server", "type": "server", "endpoint": "demo", "accent": "amber"},
+        ]
+        payload = demo_snapshot.snapshot(devices)
+        self.assertEqual(payload["generatedAt"], demo_snapshot.BASE_TIME)
+        self.assertEqual(len(payload["devices"]), 3)
+        self.assertEqual(len(payload["live"]), demo_snapshot.LIVE_FRAMES)
+        for result in payload["devices"]:
+            self.assertEqual(dashboard_server.validate_stats(result)["online"], True)
+            self.assertIn("availability", result)
+            self.assertIsNotNone(result["availability"]["percent"])
+        for reading in payload["live"][0].values():
+            dashboard_server.validate_live(reading)
+        monitor = payload["monitor"]
+        self.assertEqual(monitor["schemaVersion"], 1)
+        self.assertEqual(set(monitor["hosts"]), {"pc", "srv", "edge"})
+        self.assertEqual(len(monitor["incidents"]), 1)
+        incident = monitor["incidents"][0]
+        self.assertEqual(incident["hostId"], "srv")
+        self.assertIsNotNone(incident["endedAt"])
+        self.assertEqual(incident["transitions"][0]["kind"], "host_unreachable")
+        self.assertEqual(incident["transitions"][0]["unreachableSince"], incident["startedAt"])
+        self.assertEqual(incident["transitions"][1]["hostDowntimeSeconds"], demo_snapshot.INCIDENT_DURATION)
+        srv_device = next(item for item in payload["devices"] if item["id"] == "srv")
+        self.assertEqual(srv_device["availability"]["percent"], monitor["hosts"]["srv"]["uptime"]["percent"])

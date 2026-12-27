@@ -15,6 +15,11 @@ import { STORAGE_KEY, applyTheme, readPreference, savePreference } from './theme
 import { orderDevices, readDeviceOrder, readLook, readView, saveDeviceOrder, saveLook, saveView } from './view.js'
 import { headerIncidents } from './incidents.js'
 import { THRESHOLD_METRICS, ThresholdsContext, readThresholds, saveThresholds, thresholdError } from './thresholds.js'
+import { createDemoFetch } from './demo.js'
+
+// `vite build --mode demo` makes the static GitHub Pages demo, which has no server to call.
+const DEMO = import.meta.env.MODE === 'demo'
+const fetcher = DEMO ? createDemoFetch(`${import.meta.env.BASE_URL}demo.json`) : undefined
 
 // The two layouts reuse class names such as .core, .panel and .plot with different rules,
 // so only the active layout's stylesheet is in the document. chrome.css holds the shared
@@ -209,7 +214,7 @@ function ThresholdEditor({ value, onChange }) {
 
 function App() {
   const [themeMode, chooseTheme] = useTheme()
-  const monitor = useExternalMonitor()
+  const monitor = useExternalMonitor({ fetcher })
   const [data, setData] = useState(/** @type {{ devices: Array<{id: string, name: string, online: boolean, checkedAt?: string}>, updatedAt?: string }} */ ({ devices: [] }))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -235,6 +240,7 @@ function App() {
     }
     const visible = () => document.visibilityState === 'visible'
     const livePoller = createLivePoller({
+      fetcher,
       onData: ({ devices }) => {
         setLive(devices)
         latestHistory.current = appendHistory(latestHistory.current, devices, { restored })
@@ -246,6 +252,7 @@ function App() {
       visible,
     })
     const active = createPoller({
+      fetcher,
       onData: next => { setData(next); setError('') },
       onError: setError,
       onLoading: setLoading,
@@ -332,6 +339,7 @@ function App() {
   const summary = stale ? 'TELEMETRY STALE' : loading && !count ? 'CONNECTING' : !count ? 'NO NODES'
     : healthy === count ? 'NETWORK UP' : 'NETWORK DEGRADED'
   return <main className="mc-main">
+    {DEMO && <p className="mc-demo"><b>DEMO DATA</b> These hosts are simulated. No real machines are connected. <a href="https://github.com/SaiAnumula/homelab-mission-control">Source on GitHub</a></p>}
     <header className="mc-header">
       <div className="mc-brand">
         <div className="mc-mark"><Activity size={23}/></div>
