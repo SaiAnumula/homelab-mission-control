@@ -170,6 +170,14 @@ class ExternalMonitorTests(unittest.TestCase):
         self.step(dashboard=503)
         self.assertEqual(len(self.state["outbox"]), 1)
 
+    def test_slow_rounds_count_as_consecutive_but_long_gaps_do_not(self):
+        self.config.update(intervalSeconds=15, timeoutSeconds=15)
+        self.step(dashboard=503)
+        self.step(dashboard=503, seconds=3600)
+        self.assertEqual(self.state["outbox"], [])
+        self.step(dashboard=503, seconds=45)
+        self.assertEqual(len(self.state["outbox"]), 1)
+
     def test_removed_service_is_not_reported_as_recovered(self):
         self.step(dashboard=503)
         self.step(dashboard=503)
@@ -230,6 +238,7 @@ class ExternalMonitorTests(unittest.TestCase):
         ping, post = sender.call_args_list
         self.assertEqual(ping.args[0], watchdog)
         self.assertEqual(post.args[0].full_url, "https://discord.example/hook?thread_id=7&wait=true")
+        self.assertRegex(post.args[0].get_header("User-agent"), r"^DiscordBot \(https://\S+, \S+\)$")
         sent = json.loads(post.args[0].data)
         self.assertEqual(sent["allowed_mentions"], {"parse": []})
         self.assertEqual(sent["embeds"][0]["timestamp"], "2026-01-01T22:02:00Z")
@@ -285,6 +294,40 @@ class ExternalMonitorTests(unittest.TestCase):
         self.step()
         self.assertEqual(len(self.state["outbox"]), 3)
         self.assertEqual(self.state["outbox"][2]["embeds"][0]["title"], "home | Host reachable again")
+
+    def test_host_still_down_after_offline_hours_alerts_once_after_shared_outage(self):
+        self.config["hosts"]["home"]["hours"] = "22:03-07:00"
+        down = {"agent": None, "photos": None, "dashboard": None}
+        self.step(**down, peer=None)
+        report = self.step(**down, peer=None)
+        original = next(incident for incident in report["incidents"] if incident["hostId"] == "home")
+        self.step(**down)
+        self.step(**down)
+        self.assertEqual([m["embeds"][0]["title"] for m in self.state["outbox"]],
+                         ["Monitor-side or shared network outage", "Shared outage recovery"])
+        monitor.save_state(self.path, self.state)
+        self.state = monitor.load_state(self.path)
+        self.step(**down, seconds=9 * 3600)
+        self.assertEqual(len(self.state["outbox"]), 2)
+        for _ in range(3):
+            report = self.step(**down)
+        self.assertEqual(len(self.state["outbox"]), 3)
+        embed = self.state["outbox"][-1]["embeds"][0]
+        self.assertEqual(embed["title"], "home | Host unreachable")
+        with self.subTest(field="timestamp"):
+            self.assertEqual(embed["timestamp"], "2026-01-02T07:05:00Z")
+        with self.subTest(field="incident elapsed"):
+            self.assertIn("Incident elapsed: 32640s", embed["description"].splitlines())
+        with self.subTest(field="host unreachable duration"):
+            self.assertIn("Host unreachable for: 32640s", embed["description"].splitlines())
+        self.assertEqual(embed["footer"]["text"], f"Incident {original['id']}")
+        self.assertIn(original, report["incidents"])
+        # The next offline window must not repeat an alert that was already sent.
+        report = self.step(**down, seconds=16 * 3600)
+        self.assertEqual(report["hosts"]["home"]["status"], "expected_offline")
+        self.step(**down, seconds=9 * 3600)
+        self.step(**down)
+        self.assertEqual(len(self.state["outbox"]), 3)
 
     def test_dashboard_contract_filters_internal_state_and_reports_staleness(self):
         self.step()
