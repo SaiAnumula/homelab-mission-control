@@ -299,7 +299,8 @@ class ExternalMonitorTests(unittest.TestCase):
         self.config["hosts"]["home"]["hours"] = "22:03-07:00"
         down = {"agent": None, "photos": None, "dashboard": None}
         self.step(**down, peer=None)
-        self.step(**down, peer=None)
+        report = self.step(**down, peer=None)
+        original = next(incident for incident in report["incidents"] if incident["hostId"] == "home")
         self.step(**down)
         self.step(**down)
         self.assertEqual([m["embeds"][0]["title"] for m in self.state["outbox"]],
@@ -309,9 +310,18 @@ class ExternalMonitorTests(unittest.TestCase):
         self.step(**down, seconds=9 * 3600)
         self.assertEqual(len(self.state["outbox"]), 2)
         for _ in range(3):
-            self.step(**down)
+            report = self.step(**down)
         self.assertEqual(len(self.state["outbox"]), 3)
-        self.assertEqual(self.state["outbox"][-1]["embeds"][0]["title"], "home | Host unreachable")
+        embed = self.state["outbox"][-1]["embeds"][0]
+        self.assertEqual(embed["title"], "home | Host unreachable")
+        with self.subTest(field="timestamp"):
+            self.assertEqual(embed["timestamp"], "2026-01-02T07:05:00Z")
+        with self.subTest(field="incident elapsed"):
+            self.assertIn("Incident elapsed: 32640s", embed["description"].splitlines())
+        with self.subTest(field="host unreachable duration"):
+            self.assertIn("Host unreachable for: 32640s", embed["description"].splitlines())
+        self.assertEqual(embed["footer"]["text"], f"Incident {original['id']}")
+        self.assertIn(original, report["incidents"])
         # The next offline window must not repeat an alert that was already sent.
         report = self.step(**down, seconds=16 * 3600)
         self.assertEqual(report["hosts"]["home"]["status"], "expected_offline")

@@ -343,10 +343,10 @@ def discord_embed(title, description, color, at, footer=None):
     return {"allowed_mentions": {"parse": []}, "embeds": [embed]}
 
 
-def discord_message(incident, peers, other_count):
+def discord_message(incident, peers, other_count, *, now):
     change = incident["transitions"][-1]
     kind = change["kind"]
-    elapsed = max(0, change["at"] - incident["startedAt"])
+    elapsed = max(0, now - incident["startedAt"])
     if "hostDowntimeSeconds" in change:
         title = "Host reachable again"
     else:
@@ -364,7 +364,7 @@ def discord_message(incident, peers, other_count):
     if "removedServices" in change:
         lines.append(f"Checks removed: {', '.join(change['removedServices'])}")
     if kind == "host_unreachable":
-        duration = max(0, change["at"] - change["unreachableSince"])
+        duration = max(0, now - change["unreachableSince"])
         lines.append(f"Host unreachable for: {duration}s")
         if peers:
             lines.append(f"Other hosts reachable ({len(peers)}/{other_count}): {', '.join(peers)[:750]}")
@@ -375,7 +375,7 @@ def discord_message(incident, peers, other_count):
     color = {"host_unreachable": 0xc0392b, "service_degradation": 0xb9770e,
              "recovered": 0x278354, "monitoring_removed": 0x65717e}[kind]
     return discord_embed(f"{incident['hostId']} | {title}", "\n".join(lines), color,
-                         change["at"], f"Incident {incident['id']}")
+                         now, f"Incident {incident['id']}")
 
 
 def queue_notifications(state, changed, expected, reachable, now, recovery_threshold):
@@ -392,7 +392,7 @@ def queue_notifications(state, changed, expected, reachable, now, recovery_thres
     for host_id, incident in changed.items():
         if host_id not in covered:
             state["outbox"].append(discord_message(incident, sorted(reachable - {host_id}),
-                                                    len(expected - {host_id})))
+                                                    len(expected - {host_id}), now=now))
     if not group:
         return
     active = covered & expected
